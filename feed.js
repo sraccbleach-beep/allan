@@ -1,0 +1,1163 @@
+// Live play-by-play feed + Team Boxscore + Mythical 5 (Real App Style)
+(function () {
+  const nbaCdn = ["cdn", "nba", "com"].join(".");
+  const espnCdn = ["a", "espncdn", "com"].join(".");
+  const slugMap = { NOP: "no", UTA: "utah" };
+  const teamLogo = abbr => {
+    if (!abbr) return "";
+    const slug = slugMap[abbr] || abbr.toLowerCase();
+    return `https://${espnCdn}/i/teamlogos/nba/500/${slug}.png`;
+  };
+  const teamName = abbr => {
+    const names = {
+      ATL: "Hawks", BOS: "Celtics", BKN: "Nets", CHA: "Hornets", CHI: "Bulls",
+      CLE: "Cavaliers", DAL: "Mavericks", DEN: "Nuggets", DET: "Pistons", GSW: "Warriors",
+      HOU: "Rockets", IND: "Pacers", LAC: "Clippers", LAL: "Lakers", MEM: "Grizzlies",
+      MIA: "Heat", MIL: "Bucks", MIN: "Timberwolves", NOP: "Pelicans", NYK: "Knicks",
+      OKC: "Thunder", ORL: "Magic", PHI: "76ers", PHX: "Suns", POR: "Trail Blazers",
+      SAC: "Kings", SAS: "Spurs", TOR: "Raptors", UTA: "Jazz", WAS: "Wizards"
+    };
+    return names[abbr] || abbr || "";
+  };
+
+  let openGame = null, timer = null, busy = false;
+  let filter = "ALL", activeTab = "FEED", actions = [], boxGame = null;
+  let quarter = 0, onlyPicks = false; // 0 = lahat ng quarter
+
+  const css = document.createElement("style");
+  css.textContent = `
+  #feedBtn{position:fixed;right:20px;bottom:20px;z-index:9000;background:#10b981;color:#022c22;border:0;border-radius:999px;padding:12px 18px;font-weight:900;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.55)}
+  #feedBox{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.86);backdrop-filter:blur(6px);display:none;justify-content:center;align-items:center;padding:14px}
+  #feedCard{width:74vw;min-width:min(94vw,420px);max-width:1160px;height:92vh;background:#000000;border:1px solid #27272a;border-radius:20px;display:flex;flex-direction:column;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;box-shadow:0 24px 60px rgba(0,0,0,.9)}
+
+  /* Top Mini Scoreboard (Drag only, no scrollbar) */
+  .rf-top{display:flex;align-items:center;gap:12px;padding:14px 18px 8px;background:#000;flex-shrink:0}
+  .rf-back{width:38px;height:38px;border-radius:50%;background:#18181b;border:1px solid #27272a;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+  .rf-back:hover{background:#27272a}
+  .rf-slate{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;flex:1;cursor:grab;user-select:none;}
+  .rf-slate.dragging{cursor:grabbing}
+  .rf-mini{display:flex;flex-direction:column;align-items:center;padding:6px 14px 8px;border-radius:10px;cursor:pointer;flex-shrink:0;border:1px solid #18181b;border-bottom:2.5px solid transparent;background:#09090b;transition:background .15s}
+  .rf-mini:hover{background:#141418}
+  .rf-mini.active{border-color:#27272a;border-bottom-color:#f5c518;background:#111114}
+  .rf-mini-st{font-size:10px;color:#9ca3af;font-weight:700;margin-bottom:2px;white-space:nowrap}
+  .rf-mini-sc{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:800;color:#d4d4d8;white-space:nowrap}
+  .rf-mini-sc img{width:17px;height:17px;object-fit:contain}
+  .rf-mini-sc .win{color:#fff}
+
+  /* Big Score Header */
+  .rf-hero{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:14px 28px 18px;background:#000;gap:16px;flex-shrink:0}
+  .rf-side{display:flex;align-items:center;gap:14px}
+  .rf-side.home{justify-content:flex-end;text-align:right}
+  .rf-hlogo{width:54px;height:54px;object-fit:contain;flex-shrink:0}
+  .rf-hscore{font-size:42px;font-weight:800;line-height:1;letter-spacing:-1px;color:#a1a1aa}
+  .rf-hscore.lead{color:#fff}
+  .rf-hname{font-size:13px;color:#71717a;font-weight:600;margin-top:4px}
+  .rf-center{text-align:center;min-width:120px}
+  .rf-status{font-size:16px;font-weight:800;color:#f4f4f5}
+  .rf-status.live{color:#ff453a}
+  .rf-date{font-size:12px;color:#9ca3af;margin-top:3px}
+
+  /* Tabs (4 columns: Feed, Mythical 5, Away, Home) */
+  .rf-tabs{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid #1f1f23;background:#000;flex-shrink:0}
+  .rf-tab{background:transparent;border:0;border-bottom:3px solid transparent;color:#d4d4d8;font-size:14px;font-weight:700;padding:13px 8px;cursor:pointer;transition:color .15s}
+  .rf-tab:hover{color:#fff}
+  .rf-tab.active{color:#f5c518;border-bottom-color:#f5c518}
+
+  /* Player Filter Bar */
+  .rf-filterbar{padding:10px 20px;background:#09090b;border-bottom:1px solid #1a1a1e;display:flex;align-items:center;gap:8px;flex-shrink:0}
+  .rf-filterbar select{flex:1;background:#141417;color:#e4e4e7;border:1px solid #27272a;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:600;outline:none}
+
+  /* Feed List (Hidden Scrollbar) */
+  #feedList{overflow-y:auto;flex:1;background:#000;scrollbar-width:none;-ms-overflow-style:none}
+  #feedList::-webkit-scrollbar{display:none}
+
+  /* Period Divider */
+  .rf-divider{text-align:center;font-size:13px;font-weight:800;color:#e4e4e7;padding:14px 16px;border-bottom:1px solid #1a1a1e;background:#050507}
+
+  /* Play Row */
+  .rf-row{display:flex;gap:16px;padding:16px 24px;border-bottom:1px solid #18181b;align-items:flex-start}
+  .rf-row.made{background:rgba(245,197,24,.04)}
+  .rf-ava-wrap{position:relative;width:54px;height:54px;flex-shrink:0;margin-top:3px}
+  .rf-img{width:54px;height:54px;border-radius:50%;background:#18181b;object-fit:cover;border:1px solid #27272a}
+  .rf-tbadge{position:absolute;right:-3px;bottom:-2px;width:21px;height:21px;border-radius:50%;background:#09090b;border:1px solid #27272a;padding:1px;object-fit:contain}
+  .rf-ebadge{position:absolute;left:-4px;bottom:-2px;font-size:15px;line-height:1;filter:drop-shadow(0 1px 2px rgba(0,0,0,.9))}
+
+  .rf-body{flex:1;min-width:0}
+  .rf-meta{display:flex;align-items:center;gap:6px;font-size:12px;color:#9ca3af;font-weight:600;margin-bottom:3px}
+  .rf-meta img{width:15px;height:15px;object-fit:contain}
+  .rf-clock{color:#d4d4d8;font-weight:700}
+  .rf-clock.clutch{color:#ff453a}
+  .rf-title{font-size:19px;font-weight:800;color:#f4f4f5;line-height:1.25;letter-spacing:-.2px}
+  .rf-sub{font-size:14px;color:#a1a1aa;margin-top:4px;font-weight:500}
+  .rf-streak{font-size:12px;color:#d4d4d8;margin-top:6px;display:flex;align-items:center;gap:5px;font-weight:600}
+  .rf-row.onfire{background:linear-gradient(90deg,rgba(255,94,0,.22),rgba(255,160,0,.06) 45%,transparent 75%)}
+  .rf-row.onfire .rf-ava-wrap{isolation:isolate}
+  .rf-row.onfire .rf-img{position:relative;border:2px solid #ffb000;animation:rfGlow .7s ease-in-out var(--t) infinite alternate}
+  .rf-row.onfire .rf-tbadge,.rf-row.onfire .rf-ebadge{z-index:2}
+  .rf-fire{position:absolute;inset:0;z-index:-1;pointer-events:none}
+  .rf-fire i{position:absolute;bottom:45%;width:20px;height:30px;border-radius:50% 0 50% 50%;background:radial-gradient(circle at 50% 75%,#fff3a0,#ffb000 35%,#ff4d00 70%,transparent);filter:blur(1px);transform-origin:50% 100%;animation:rfFlame .8s ease-in var(--d) infinite}
+  @keyframes rfFlame{0%{transform:translateY(8px) rotate(-45deg) scale(.7);opacity:.6}40%{opacity:1}100%{transform:translateY(-22px) rotate(-45deg) scale(.15);opacity:0}}
+  @keyframes rfGlow{from{box-shadow:0 0 6px 1px #ff6a00}to{box-shadow:0 0 18px 5px #ff3d00}}
+  @media (prefers-reduced-motion:reduce){.rf-row.onfire .rf-img,.rf-fire i{animation:none}}
+  .rf-empty{padding:36px 16px;text-align:center;color:#71717a;font-size:14px}
+
+  /* ===== TEAM BOXSCORE (Pure Drag, Zero Scrollbar) ===== */
+  .rf-bx-row{display:flex;align-items:center;padding:16px 24px;border-bottom:1px solid #18181b;gap:16px;background:#000}
+  .rf-bx-row.oncourt{background:rgba(16,185,129,.13);box-shadow:inset 5px 0 0 #10b981}
+  .rf-bx-row.oncourt .rf-bx-ava img{border:3px solid #10b981}
+  .rf-bx-row.bench .rf-bx-ava,.rf-bx-row.bench .rf-bx-right{opacity:.5}
+  .rf-bx-row.hurt{background:rgba(239,68,68,.16);box-shadow:inset 5px 0 0 #ef4444}
+  .rf-bx-row.hurt .rf-bx-ava img{border:3px solid #ef4444}
+  .rf-bx-row.hurt .rf-bx-ava,.rf-bx-row.hurt .rf-bx-right{opacity:1}
+  .rf-bx-inj{background:#dc2626;color:#fff;border-radius:6px;padding:2px 7px;font-size:10px;font-weight:900}
+  .rf-bx-ava{cursor:pointer}
+  .rf-bx-sec{position:sticky;top:0;z-index:3;display:flex;justify-content:space-between;padding:9px 24px;font-size:12px;font-weight:900;letter-spacing:.8px;background:#18181b;color:#a1a1aa;border-bottom:1px solid #27272a}
+  .rf-bx-sec.on{background:#064e3b;color:#6ee7b7}
+  .rf-bx-ava{position:relative;width:58px;height:58px;flex-shrink:0}
+  .rf-bx-ava img{width:58px;height:58px;border-radius:50%;background:#0f172a;object-fit:cover;border:1px solid #27272a}
+  .rf-bx-right{flex:1;min-width:0}
+  .rf-bx-head{display:flex;align-items:center;gap:7px;font-size:15px;color:#a1a1aa;font-weight:600;margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rf-bx-name{color:#f4f4f5;font-weight:700}
+  .rf-bx-s{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#27272a;color:#d4d4d8;font-size:10px;font-weight:800}
+  .rf-bx-scroll{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;cursor:grab;user-select:none}
+  .rf-bx-scroll.dragging{cursor:grabbing}
+  .rf-bx-stat{display:flex;flex-direction:column;min-width:34px;flex-shrink:0}
+  .rf-bx-val{font-size:19px;font-weight:700;color:#f4f4f5;line-height:1.15}
+  .rf-bx-val.pos{color:#22c55e}
+  .rf-bx-val.neg{color:#ef4444}
+  .rf-bx-lbl{font-size:10px;color:#71717a;font-weight:600;margin-top:2px;letter-spacing:.3px}
+
+  /* ===== MYTHICAL 5 ===== */
+  .rf-m5-wrap{padding:18px 22px;display:flex;flex-direction:column;gap:14px}
+  .rf-m5-card{display:flex;align-items:center;gap:16px;padding:16px 20px;border-radius:16px;background:#09090c;border:1px solid #222229}
+  .rf-m5-card.platinum{border-color:#7dd3fc;background:linear-gradient(135deg,rgba(125,211,252,.11),rgba(15,23,42,.55))}
+  .rf-m5-card.gold{border-color:#f5c518;background:linear-gradient(135deg,rgba(245,197,24,.11),rgba(24,24,27,.6))}
+  .rf-m5-card.silver{border-color:#cbd5e1;background:linear-gradient(135deg,rgba(203,213,225,.09),rgba(24,24,27,.55))}
+  .rf-m5-card.bronze{border-color:#d97706;background:linear-gradient(135deg,rgba(217,119,6,.09),rgba(24,24,27,.55))}
+  .rf-m5-tier{min-width:96px;text-align:center;flex-shrink:0}
+  .rf-m5-badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:900;letter-spacing:.5px;text-transform:uppercase}
+  .platinum .rf-m5-badge{background:#e0f2fe;color:#0369a1}
+  .gold .rf-m5-badge{background:#fef3c7;color:#92400e}
+  .silver .rf-m5-badge{background:#e2e8f0;color:#1e293b}
+  .bronze .rf-m5-badge{background:#ffedd5;color:#9a3412}
+  .rf-m5-idx{font-size:22px;font-weight:900;margin-top:6px;color:#fff}
+  .rf-m5-subidx{font-size:10px;color:#a1a1aa;font-weight:700;text-transform:uppercase}
+  .rf-m5-ava{position:relative;width:62px;height:62px;flex-shrink:0}
+  .rf-m5-ava img.face{width:62px;height:62px;border-radius:50%;object-fit:cover;background:#111827;border:1px solid #3f3f46}
+  .rf-m5-ava img.team{position:absolute;right:-3px;bottom:-2px;width:24px;height:24px;border-radius:50%;background:#09090b;border:1px solid #27272a;padding:2px;object-fit:contain}
+  .rf-m5-info{flex:1;min-width:0}
+  .rf-m5-name{font-size:18px;font-weight:800;color:#fff;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .rf-m5-meta{font-size:12px;color:#a1a1aa;margin-top:3px;font-weight:600}
+  .rf-m5-stats{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px}
+  .rf-m5-pill{background:#121216;border:1px solid #26262e;border-radius:8px;padding:5px 10px;font-size:12px;color:#e4e4e7;font-weight:700}
+  .rf-m5-pill span{color:#9ca3af;font-weight:600;margin-right:4px}
+  .rf-filterbar{flex-wrap:wrap}
+  .rf-filterbar select{min-width:160px}
+  .rf-chip{background:#141417;color:#a1a1aa;border:1px solid #27272a;border-radius:8px;padding:8px 11px;font-size:12px;font-weight:800;cursor:pointer}
+  .rf-chip.on{background:#f5c518;border-color:#f5c518;color:#111}
+  #feedQuarters{display:flex;gap:6px;flex-wrap:wrap}
+  #feedScores{flex-shrink:0;display:flex;justify-content:center;background:#000}
+  #feedScores table{border-collapse:collapse;font-size:12px;text-align:center;margin-bottom:8px}
+  #feedScores th{color:#71717a;font-weight:700;padding:2px 12px}
+  #feedScores td{color:#e4e4e7;font-weight:800;padding:2px 12px;border-top:1px solid #1f1f23}
+  #feedPicks{flex-shrink:0;max-height:22vh;overflow-y:auto;background:#09090b;border-top:1px solid #1f1f23;scrollbar-width:thin;scrollbar-color:#3f3f46 transparent}
+  .rf-picks-title{font-size:11px;font-weight:900;color:#a1a1aa;padding:8px 20px 2px}
+  .rf-picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:8px;padding:6px 20px 10px}
+  .rf-pick{background:#121216;border:1px solid #27272a;border-radius:10px;padding:7px 10px;font-size:12px;font-weight:800}
+  .rf-pick div{display:flex;justify-content:space-between;gap:8px}
+  .rf-pick small{display:block;color:#a1a1aa;font-weight:700}
+  .rf-bar{height:6px;border-radius:9px;background:#27272a;margin-top:6px;overflow:hidden}
+  .rf-bar i{display:block;height:100%;background:#38bdf8}
+  .rf-pick.hit{border-color:#10b981}.rf-pick.hit .rf-bar i{background:#10b981}
+  .rf-pick.miss{border-color:#ef4444}.rf-pick.miss .rf-bar i{background:#ef4444}
+  .rf-pre{padding:28px 16px 10px;text-align:center}
+  .rf-pre b{display:block;font-size:34px;color:#f5c518;margin:6px 0}
+  .rf-pre span{color:#a1a1aa;font-size:13px;font-weight:700}
+  .rf-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:10px;padding:6px 20px 20px}
+  .rf-card,.rf-pl{display:flex;gap:12px;align-items:center;background:#121216;border:1px solid #27272a;border-radius:12px;padding:10px 12px}
+  .rf-face{width:56px;height:56px;border-radius:50%;background:#1c1c21;object-fit:cover;flex-shrink:0}
+  .rf-info{flex:1;min-width:0;font-size:12px;color:#a1a1aa;font-weight:700;line-height:1.6}
+  .rf-info b{color:#fff;font-size:14px;margin-right:6px}
+  .rf-info em{font-style:normal;color:#e4e4e7}
+  .rf-up{color:#10b981}.rf-down{color:#ef4444}
+  .rf-dots i{display:inline-block;min-width:24px;margin-right:4px;border-radius:5px;text-align:center;font-style:normal;font-size:11px;background:#3f1d1d;color:#fca5a5}
+  .rf-dots i.ok{background:#064e3b;color:#6ee7b7}
+  .rf-inj-box{margin:10px 20px 0;padding:8px 12px;border:1px solid #7f1d1d;background:#1c0f0f;border-radius:10px;font-size:12px;font-weight:700;color:#fecaca;line-height:1.7}
+  .rf-inj-box.ok{border-color:#27272a;background:#121216;color:#a1a1aa}
+  .rf-pls{display:flex;flex-direction:column;gap:8px;padding:10px 20px 20px}
+  .rf-pl.out{opacity:.5}
+  .rf-tag{display:inline-block;font-size:10px;font-weight:900;border-radius:5px;padding:0 6px;margin-right:4px;background:#7f1d1d;color:#fecaca}
+  .rf-tag.gtd{background:#713f12;color:#fde68a}.rf-tag.pick{background:#064e3b;color:#6ee7b7}
+  #feedPicks .rf-picks-title{cursor:pointer;padding-bottom:8px}
+  #feedPicks .rf-fold::after{content:"▾ itupi"}
+  #feedPicks.shut .rf-fold::after{content:"▸ ipakita"}
+  #feedPicks.shut .rf-picks{display:none}
+  .rf-slate::-webkit-scrollbar,.rf-bx-scroll::-webkit-scrollbar{display:none}
+  @media (max-width:700px){
+    #feedBox{padding:0}
+    #feedCard{width:100vw;min-width:0;height:100vh;height:100dvh;border:0;border-radius:0}
+    .rf-hero{padding:10px 12px;gap:8px}.rf-hlogo{width:38px;height:38px}.rf-hscore{font-size:30px}
+    .rf-side{gap:8px}.rf-center{min-width:80px}
+    .rf-row,.rf-bx-row{padding:12px;gap:12px}.rf-title{font-size:16px}
+    #feedPicks{max-height:38vh}
+    .rf-picks{grid-template-columns:1fr 1fr;gap:6px;padding:4px 10px 8px}
+    .rf-pick{font-size:11px;padding:6px 8px;min-width:0}
+    .rf-pick div{flex-wrap:wrap;gap:2px}
+  }
+  #feedBetBar{flex-shrink:0;padding:8px 14px 4px;background:#09090b;border-top:1px solid #1f1f23}
+  #feedAddBet{width:100%;background:#10b981;color:#022c22;border:0;border-radius:10px;padding:9px;font-weight:900;font-size:13px;cursor:pointer}
+  .rf-del{background:none;border:0;color:#a1a1aa;font-size:13px;cursor:pointer;padding:0 0 0 8px}
+  #betModal{position:fixed;inset:0;z-index:11000;background:rgba(0,0,0,.75);display:none;align-items:flex-end;justify-content:center}
+  #betForm{width:100%;max-width:480px;background:#121216;border:1px solid #27272a;border-radius:16px 16px 0 0;padding:16px;display:flex;flex-direction:column;gap:10px;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  #betForm select,#betForm input{width:100%;background:#18181b;color:#fff;border:1px solid #3f3f46;border-radius:10px;padding:11px;font-size:15px}
+  #betForm .row{display:flex;gap:8px}
+  #betForm button{flex:1;border:0;border-radius:10px;padding:12px;font-weight:900;font-size:14px;cursor:pointer;background:#27272a;color:#fff}
+  #betForm button[type=submit]{background:#10b981;color:#022c22}
+  #betMsg{font-size:12px;color:#f87171}
+  `;
+  document.head.appendChild(css);
+
+  document.body.insertAdjacentHTML("beforeend", `
+    <button id="feedBtn">📺 Live Feed</button>
+    <div id="feedBox"><div id="feedCard">
+      <div class="rf-top">
+        <button id="feedClose" class="rf-back" title="Isara">‹</button>
+        <div id="feedSlate" class="rf-slate"></div>
+      </div>
+      <div id="feedHero" class="rf-hero"></div>
+      <div id="feedScores"></div>
+      <div id="feedBetBar"><button id="feedAddBet">➕ Taya ko</button></div>
+      <div id="feedPicks"></div>
+      <div id="feedTabs" class="rf-tabs"></div>
+      <div id="feedFilterBar" class="rf-filterbar"><select id="feedPlayer"></select><button id="feedMine" class="rf-chip">⭐ Picks lang</button><div id="feedQuarters"></div></div>
+      <div id="feedList"></div>
+    </div></div>
+    <div id="betModal"><form id="betForm">
+      <b>➕ I-track ang taya mo</b>
+      <select id="betPlayer"></select>
+      <select id="betStat">
+        <option value="PTS">Points (PTS)</option><option value="REB">Rebounds (REB)</option><option value="AST">Assists (AST)</option>
+        <option value="TPM">3-Pointers (3PM)</option><option value="PRA">PTS+REB+AST</option><option value="PR">PTS+REB</option>
+        <option value="PA">PTS+AST</option><option value="RA">REB+AST</option><option value="STL">Steals</option><option value="BLK">Blocks</option>
+      </select>
+      <div class="row">
+        <select id="betSide"><option value="OVER">OVER</option><option value="UNDER">UNDER</option></select>
+        <input id="betLine" type="number" inputmode="decimal" step="0.5" min="0.5" placeholder="Line (hal. 1.5)">
+      </div>
+      <div id="betMsg"></div>
+      <div class="row"><button type="button" id="betCancel">Isara</button><button type="submit">I-track</button></div>
+    </form></div>`);
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  const clockRaw = c => {
+    const m = /PT(\d+)M([\d.]+)S/.exec(c || "");
+    if (!m) return { min: 0, sec: 0, text: "" };
+    const min = Number(m[1]), sec = Number(m[2]);
+    return { min, sec, text: min ? `${min}:${String(Math.floor(sec)).padStart(2, "0")}` : sec.toFixed(1) };
+  };
+  const parseMin = m => {
+    const r = /PT(\d+)M/.exec(m || "");
+    return r ? r[1] : "0";
+  };
+  const periodLbl = p => p <= 4 ? `Q${p}` : `OT${p - 4}`;
+  const ord = p => p === 1 ? "1st" : p === 2 ? "2nd" : p === 3 ? "3rd" : p === 4 ? "4th" : `OT${p - 4}`;
+
+  function attachDragScroll(el, speed = 1.6) {
+    if (!el || el.dataset.dragBound) return;
+    el.dataset.dragBound = "1";
+    let down = false, startX = 0, scrollLeft = 0, moved = false;
+
+    el.addEventListener("mousedown", e => {
+      if (e.button !== 0) return;
+      down = true; moved = false;
+      el.classList.add("dragging");
+      startX = e.pageX - el.offsetLeft;
+      scrollLeft = el.scrollLeft;
+    });
+    window.addEventListener("mouseup", () => {
+      if (!down) return;
+      down = false;
+      el.classList.remove("dragging");
+    });
+    el.addEventListener("mousemove", e => {
+      if (!down) return;
+      e.preventDefault();
+      const x = e.pageX - el.offsetLeft;
+      if (Math.abs(x - startX) > 4) moved = true;
+      el.scrollLeft = scrollLeft - (x - startX) * speed;
+    });
+    el.addEventListener("click", e => {
+      if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; }
+    }, true);
+    el.addEventListener("wheel", e => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+  }
+
+  attachDragScroll($("feedSlate"), 1.6);
+
+  // Career milestones: career total ng ESPN, bawas ang mga laro mula sa araw ng game na ito
+  const career = {};
+  const MILESTONES = [["PTS", 1000, "point"], ["REB", 500, "rebound"], ["AST", 500, "assist"], ["TPM", 500, "three"]];
+
+  async function loadOneCareer(key, name, tricode, date) {
+    career[key] = null; // para isang beses lang subukan
+    try {
+      const found = (await getRosterIds(tricode))[nameKey(name)];
+      if (!found) return;
+      const res = await fetch(`https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/${found.id}/stats`);
+      if (!res.ok) return;
+      const cat = ((await res.json()).categories || []).find(c => /total/i.test(c.name) && (c.labels || []).includes("PTS"));
+      const logs = await fetchEspnSeasonLog(name, found.id, true);
+      if (!cat || !cat.totals || !logs) return;
+      const prior = priorGamesOnly(logs, date);
+      const sum = arr => (arr || []).reduce((m, n) => m + n, 0);
+      const base = {};
+      for (const [stat] of MILESTONES) {
+        const i = cat.labels.indexOf(stat === "TPM" ? "3PT" : stat);
+        const total = i < 0 ? NaN : parseInt(String(cat.totals[i]).replace(/,/g, ""), 10);
+        const value = total - (sum(logs[stat]) - sum(prior[stat]));
+        if (value >= 0) base[stat] = value;
+      }
+      career[key] = base;
+    } catch (e) {}
+  }
+
+  function loadCareer() {
+    const g = (window.allSlateCache || []).find(x => x.gameId === openGame);
+    if (!g || !g.gameDateTimeUTC || !boxGame) return;
+    const date = g.gameDateTimeUTC.slice(0, 10);
+    [boxGame.awayTeam, boxGame.homeTeam].forEach(t => ((t && t.players) || []).forEach(p => {
+      const key = `${openGame}|${p.personId}`;
+      if (p.played === "1" && !(key in career)) loadOneCareer(key, p.name, t.teamTricode, date);
+    }));
+  }
+
+  // "3,000th career point" kapag nalampasan ang marka dahil sa play na ito
+  function milestone(details, personId, stat, now, added, who) {
+    const base = career[`${openGame}|${personId}`];
+    if (!base || base[stat] === undefined) return;
+    const [, step, word] = MILESTONES.find(m => m[0] === stat);
+    const after = base[stat] + now, mark = Math.floor(after / step) * step;
+    if (mark > 0 && after - added < mark) details.push(`🏅 ${who ? who + ": " : ""}${mark.toLocaleString("en-US")}th career ${word}`);
+  }
+
+  function buildRows(list) {
+    const stats = {};
+    const streaks = {};
+    const get = id => stats[id] || (stats[id] = { pts: 0, reb: 0, ast: 0, stl: 0, blk: 0, to: 0, pf: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0 });
+    const getStr = id => streaks[id] || (streaks[id] = { miss3: 0, make3: 0, missFg: 0, makeFg: 0 });
+    const rows = [];
+    // Para sa mga detalye: scoring ng bawat team, huling FG/three, at ast na walang turnover
+    const scores = [], lastFg = {}, lastTpm = {}, astRun = {};
+    const elapsed = a => {
+      const c = clockRaw(a.clock), len = a.period <= 4 ? 720 : 300;
+      const before = a.period <= 4 ? (a.period - 1) * 720 : 2880 + (a.period - 5) * 300;
+      return before + len - (c.min * 60 + c.sec);
+    };
+    const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    const teamRun = team => {
+      let us = 0, them = 0, best = null;
+      for (let i = scores.length - 1; i >= 0; i--) {
+        const e = scores[i];
+        if (e.team !== team) { them += e.pts; continue; }
+        us += e.pts;
+        if (us >= 8 && us - them >= 8 && us >= them * 3 && (!best || us - them > best.us - best.them)) best = { us, them };
+      }
+      return best ? `🏃 ${team} ${best.us}-${best.them} run` : "";
+    };
+
+    list.forEach((a, index) => {
+      if (a.actionType === "period" && a.subType === "end") {
+        rows.push({ isDivider: true, period: a.period, text: `End of ${ord(a.period)} • ${a.scoreAway ?? 0}-${a.scoreHome ?? 0}` });
+        return;
+      }
+      // Mga pangyayaring walang player: time out at review
+      if (a.actionType === "timeout" || a.actionType === "instantreplay") {
+        const what = a.actionType === "timeout" ? `⏸️ Time out ${a.teamTricode || "(official)"}` : "📺 Instant replay review";
+        rows.push({ isDivider: true, period: a.period, text: `${what} • ${periodLbl(a.period)} ${clockRaw(a.clock).text}` });
+        return;
+      }
+      if (!a.personId) return;
+      const s = get(a.personId);
+      const st = getStr(a.personId);
+      const made = a.shotResult === "Made";
+      const dist = a.shotDistance ? `${Math.round(a.shotDistance)}' ` : "";
+      let title = "", sub = "", sub2 = "", streak = "", emoji = "", isMade = false;
+      const details = [];
+
+      if (a.actionType === "2pt" || a.actionType === "3pt") {
+        const three = a.actionType === "3pt";
+        s.fga++; if (three) s.tpa++;
+        if (made) {
+          s.fgm++; if (three) s.tpm++;
+          s.pts += three ? 3 : 2;
+          isMade = true;
+          st.makeFg++; st.missFg = 0;
+          if (three) { st.make3++; st.miss3 = 0; }
+          emoji = st.makeFg >= 3 || st.make3 >= 2 ? "🔥" : (three ? "🎯" : "🏀");
+          if (three && st.make3 >= 2) streak = `🔥 ${st.make3}-straight made threes`;
+          else if (st.makeFg >= 3) streak = `🔥 ${st.makeFg}-straight made shots`;
+        } else {
+          st.missFg++; st.makeFg = 0;
+          if (three) { st.miss3++; st.make3 = 0; }
+          emoji = "🧱";
+          if (three && st.miss3 >= 2) streak = `🧊 ${st.miss3}-straight missed threes`;
+          else if (st.missFg >= 3) streak = `🧊 ${st.missFg}-straight missed shots`;
+        }
+        const kind = three ? "three" : (a.subType || "shot").toLowerCase().replace("jump shot", "jumper");
+        const move = String(a.descriptor || "").toLowerCase().replace("step back", "step-back").replace("pullup", "pull-up");
+        const corner = three && /corner/i.test(a.area || "") ? "corner" : "";
+        const and1 = made && list.slice(index + 1, index + 12).find(x => x.actionType === "freethrow" && x.personId === a.personId
+          && x.period === a.period && x.clock === a.clock && x.subType === "1 of 1");
+        const words = [move, corner, kind].filter(Boolean).join(" ");
+        title = `${made ? "" : "Missed "}${dist}${words}${and1 ? " and-1" : ""}`.trim();
+        sub = made
+          ? `${a.playerNameI} • ${s.pts} pt${three ? `, ${s.tpm} three` : ""} • ${s.fgm}/${s.fga} FG`
+          : `${a.playerNameI} • ${s.fgm}/${s.fga} FG${three ? ` • ${s.tpm}/${s.tpa} 3PT` : ""}`;
+        if (made) {
+          const team = a.teamTricode, now = elapsed(a);
+          scores.push({ team, pts: three ? 3 : 2 });
+          if (and1) details.push(and1.shotResult === "Made" ? "🟢 And-1 made" : "🔴 And-1 missed");
+          if (streak) details.push(streak);
+          if (a.assistPersonId) {
+            const id = a.assistPersonId, h = get(id); h.ast++;
+            astRun[id] = (astRun[id] || 0) + 1;
+            sub2 = `${a.assistPlayerNameInitial || ""} • ${h.ast} ast`;
+            if (astRun[id] >= 4) details.push(`🤝 ${astRun[id]}-straight ast with no turnover`);
+          }
+          const dry = now - (lastFg[team] || 0), dry3 = now - (lastTpm[team] || 0);
+          if (dry >= 180) details.push(`⏰ First team FG in ${mmss(dry)}`);
+          if (three && dry3 >= 360) details.push(`☄️ First team three in ${mmss(dry3)}`);
+          lastFg[team] = now;
+          if (three) lastTpm[team] = now;
+          const run = teamRun(team);
+          if (run) details.push(run);
+          milestone(details, a.personId, "PTS", s.pts, three ? 3 : 2);
+          if (three) milestone(details, a.personId, "TPM", s.tpm, 1);
+          if (a.assistPersonId) milestone(details, a.assistPersonId, "AST", get(a.assistPersonId).ast, 1, a.assistPlayerNameInitial);
+        } else if (streak) details.push(streak);
+      } else if (a.actionType === "freethrow") {
+        if (made) { s.pts++; isMade = true; emoji = "✓"; scores.push({ team: a.teamTricode, pts: 1 }); milestone(details, a.personId, "PTS", s.pts, 1); }
+        else emoji = "🧱";
+        const n = /(\d+) of (\d+)/.exec(a.subType || ""); // hal. "2 of 3"
+        title = `${made ? "Made" : "Missed"} free throw${n ? ` ${n[1]}/${n[2]}` : ""}`;
+        sub = `${a.playerNameI} • ${s.pts} PTS`;
+      } else if (a.actionType === "rebound") {
+        s.reb++; emoji = "💪"; milestone(details, a.personId, "REB", s.reb, 1);
+        title = `${a.subType === "offensive" ? "Offensive" : "Defensive"} rebound`;
+        sub = `${a.playerNameI} • ${s.reb} REB`;
+      } else if (a.actionType === "steal") {
+        s.stl++; isMade = true; emoji = "🔒";
+        title = "Steal";
+        sub = `${a.playerNameI} • ${s.stl} STL`;
+      } else if (a.actionType === "block") {
+        s.blk++; isMade = true; emoji = "✋";
+        title = "Block";
+        sub = `${a.playerNameI} • ${s.blk} BLK`;
+      } else if (a.actionType === "turnover") {
+        s.to++; astRun[a.personId] = 0; emoji = "⚠️";
+        title = "Turnover";
+        sub = `${a.playerNameI} • ${s.to} TO`;
+      } else if (a.actionType === "foul") {
+        s.pf++; emoji = "🟡";
+        title = `${a.subType ? a.subType.charAt(0).toUpperCase() + a.subType.slice(1) : "Personal"} foul`;
+        sub = `${a.playerNameI} • ${s.pf} PF`;
+      } else if (a.actionType === "substitution") {
+        emoji = a.subType === "in" ? "🔼" : "🔽";
+        title = a.subType === "in" ? "Subbed in" : "Subbed out";
+        sub = `${a.playerNameI} • ${s.pts} PTS • ${s.reb} REB • ${s.ast} AST`;
+      } else if (a.actionType === "jumpball") {
+        title = "Jump ball"; sub = a.playerNameI || ""; emoji = "⬆️";
+      } else if (a.actionType === "violation") {
+        title = `Violation ${a.subType || ""}`.trim(); sub = a.playerNameI || ""; emoji = "🚫";
+      } else return;
+
+      rows.push({ a, title, sub, sub2, details, streak, emoji, made: isMade });
+    });
+    return rows.reverse();
+  }
+
+  // Position mula sa ESPN roster, dahil starters lang ang may position sa NBA boxscore
+  const rosters = {};
+  function loadRoster(tri) {
+    if (!tri || tri in rosters) return;
+    rosters[tri] = null;
+    getRosterIds(tri).then(map => {
+      if (!Object.keys(map).length) { delete rosters[tri]; return; }
+      rosters[tri] = map;
+      if (openGame) render();
+    });
+  }
+
+  // Injured: minarkahan mo (pindot sa mukha), o ayon sa ESPN injury report
+  let marks = {};
+  try { marks = JSON.parse(localStorage.getItem("nbaPropsHurtMarks") || "{}"); } catch (e) {}
+  function isHurt(p) {
+    const key = `${openGame}|${p.personId}`;
+    if (key in marks) return marks[key];
+    if (boxGame?.gameStatus !== 2 || p.played !== "1" || p.oncourt === "1") return false; // nasa court = naglalaro
+    const inj = injuryMap[nameKey(p.name)];
+    return !!inj && (inj.status === "OUT" || /(not|n't|questionable to|doubtful to) return/i.test(inj.detail || ""));
+  }
+  $("feedList").addEventListener("click", e => {
+    const ava = e.target.closest(".rf-bx-ava");
+    if (!ava) return;
+    const row = ava.closest(".rf-bx-row");
+    marks[`${openGame}|${row.dataset.pid}`] = !row.classList.contains("hurt");
+    try { localStorage.setItem("nbaPropsHurtMarks", JSON.stringify(marks)); } catch (err) {}
+    render();
+  });
+
+  function renderTeamBoxscore(teamObj) {
+    const list = $("feedList");
+    if (!teamObj || !(teamObj.players || []).length) {
+      list.innerHTML = `<div class="rf-empty">Loading team boxscore...</div>`;
+      return;
+    }
+
+    const players = (teamObj.players || [])
+      .filter(p => p.played === "1" || p.starter === "1")
+      .sort((a, b) => {
+        if (a.starter !== b.starter) return b.starter === "1" ? 1 : -1;
+        return (b.statistics?.points || 0) - (a.statistics?.points || 0);
+      });
+
+    // Habang live lang hinahati; pagtapos ng laro, isang listahan ulit
+    const live = boxGame?.gameStatus === 2 && players.some(p => p.oncourt === "1");
+
+    loadRoster(teamObj.teamTricode);
+    const roster = rosters[teamObj.teamTricode] || {};
+
+    const row = p => {
+      const hurt = isHurt(p);
+      const found = roster[nameKey(p.name)];
+      const pos = p.position || (found && found.pos !== "-" ? found.pos : "");
+      const s = p.statistics || {};
+      const pts = s.points ?? 0;
+      const reb = s.reboundsTotal ?? 0;
+      const ast = s.assists ?? 0;
+      const stl = s.steals ?? 0;
+      const blk = s.blocks ?? 0;
+      const pm = Math.round(s.plusMinusPoints ?? 0);
+      const fgm = s.fieldGoalsMade ?? 0, fga = s.fieldGoalsAttempted ?? 0;
+      const tpm = s.threePointersMade ?? 0, tpa = s.threePointersAttempted ?? 0;
+      const ftm = s.freeThrowsMade ?? 0, fta = s.freeThrowsAttempted ?? 0;
+      const to = s.turnovers ?? 0, pf = s.foulsPersonal ?? 0;
+      const oreb = s.reboundsOffensive ?? 0, dreb = s.reboundsDefensive ?? 0;
+
+      const fgPct = fga ? ((fgm / fga) * 100).toFixed(1) : "0.0";
+      const tsa = 2 * (fga + 0.44 * fta);
+      const tsPct = tsa > 0 ? ((pts / tsa) * 100).toFixed(1) : "0.0";
+      const fps = (pts + reb * 1.2 + ast * 1.5 + stl * 3 + blk * 3 - to).toFixed(1);
+
+      const pmCls = pm > 0 ? " pos" : (pm < 0 ? " neg" : "");
+      const pmTxt = pm > 0 ? `+${pm}` : `${pm}`;
+
+      const stat = (v, l, cls = "") => `<div class="rf-bx-stat"><span class="rf-bx-val${cls}">${v}</span><span class="rf-bx-lbl">${l}</span></div>`;
+
+      return `<div class="rf-bx-row${live ? (p.oncourt === "1" ? " oncourt" : " bench") : ""}${hurt ? " hurt" : ""}" data-pid="${Number(p.personId)}">
+        <div class="rf-bx-ava" title="Pindutin para markahan o alisin ang injured">
+          <img alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${Number(p.personId)}.png" onerror="this.style.visibility='hidden'">
+        </div>
+        <div class="rf-bx-right">
+          <div class="rf-bx-head">
+            <span class="rf-bx-name">${esc(p.nameI || p.name)}</span>
+            ${pos ? `<span>• ${esc(pos)}</span>` : ""}
+            ${p.starter === "1" ? `<span class="rf-bx-s" title="Starter">S</span>` : ""}
+            ${hurt ? `<span class="rf-bx-inj">🚑 INJURED</span>` : ""}
+          </div>
+          <div class="rf-bx-scroll">
+            ${stat(parseMin(s.minutes), "MIN")}
+            ${stat(pts, "PTS")}
+            ${stat(reb, "REB")}
+            ${stat(ast, "AST")}
+            ${stat(stl, "STL")}
+            ${stat(blk, "BLK")}
+            ${stat(pmTxt, "+/-", pmCls)}
+            ${stat(fgPct, "FG%")}
+            ${stat(`${fgm}/${fga}`, "FG")}
+            ${stat(`${tpm}/${tpa}`, "3FG")}
+            ${stat(`${ftm}/${fta}`, "FTS")}
+            ${stat(to, "TO")}
+            ${stat(pf, "PF")}
+            ${stat(oreb, "OREB")}
+            ${stat(dreb, "DREB")}
+            ${stat(tsPct, "TS%")}
+            ${stat(fps, "FPS")}
+          </div>
+        </div>
+      </div>`;
+    };
+
+    const section = (title, group, cls) => group.length
+      ? `<div class="rf-bx-sec${cls}"><span>${title}</span><span>${group.length}</span></div>${group.map(row).join("")}` : "";
+    list.innerHTML = live
+      ? section("🟢 NASA COURT", players.filter(p => p.oncourt === "1"), " on")
+        + section("🪑 BANGKO", players.filter(p => p.oncourt !== "1"), "")
+      : players.map(row).join("");
+
+    list.querySelectorAll(".rf-bx-scroll").forEach(el => attachDragScroll(el, 1.5));
+  }
+
+  function renderMythical5() {
+    const list = $("feedList");
+    const away = boxGame?.awayTeam, home = boxGame?.homeTeam;
+    if (!away && !home) {
+      list.innerHTML = `<div class="rf-empty">Loading Mythical 5...</div>`;
+      return;
+    }
+
+    const pool = [];
+    [away, home].forEach(team => {
+      if (!team) return;
+      const tri = team.teamTricode || "";
+      (team.players || []).forEach(p => {
+        if (p.played !== "1" && p.starter !== "1") return;
+        const s = p.statistics || {};
+        const mins = Number(parseMin(s.minutes)) || 0;
+        if (mins < 5) return;
+
+        const pts = s.points ?? 0;
+        const reb = s.reboundsTotal ?? 0;
+        const ast = s.assists ?? 0;
+        const stl = s.steals ?? 0;
+        const blk = s.blocks ?? 0;
+        const to = s.turnovers ?? 0;
+        const pf = s.foulsPersonal ?? 0;
+        const pm = s.plusMinusPoints ?? 0;
+        const fgm = s.fieldGoalsMade ?? 0, fga = s.fieldGoalsAttempted ?? 0;
+        const ftm = s.freeThrowsMade ?? 0, fta = s.freeThrowsAttempted ?? 0;
+
+        const tsa = 2 * (fga + 0.44 * fta);
+        const tsPct = tsa > 0 ? (pts / tsa) * 100 : 0;
+        const fgPct = fga > 0 ? (fgm / fga) * 100 : 0;
+
+        // Game impact (Game Score-inspired) + efficiency & +/- weight
+        const gameScore = pts + 0.4 * fgm - 0.7 * fga - 0.4 * (fta - ftm) + 0.7 * (s.reboundsOffensive ?? 0) + 0.3 * (s.reboundsDefensive ?? 0) + stl + 0.7 * ast + 0.7 * blk - 0.4 * pf - to;
+        const effFactor = Math.min(1.25, Math.max(0.75, (tsPct || fgPct || 50) / 56));
+        const score = gameScore * effFactor + pm * 0.35;
+
+        pool.push({
+          personId: p.personId,
+          name: p.nameI || p.name,
+          pos: p.position || "",
+          tri,
+          pts, reb, ast, stl, blk, to, pm: Math.round(pm),
+          tsPct: tsPct.toFixed(1),
+          fgPct: fgPct.toFixed(1),
+          score
+        });
+      });
+    });
+
+    const top5 = pool.sort((a, b) => b.score - a.score).slice(0, 5);
+    if (!top5.length) {
+      list.innerHTML = `<div class="rf-empty">Wala pang sapat na stats para sa Mythical 5.</div>`;
+      return;
+    }
+
+    const tiers = [
+      { key: "platinum", label: "Platinum" },
+      { key: "gold", label: "Gold" },
+      { key: "silver", label: "Silver" },
+      { key: "bronze", label: "Bronze" },
+      { key: "bronze", label: "Bronze" }
+    ];
+
+    list.innerHTML = `<div class="rf-m5-wrap">` + top5.map((p, i) => {
+      const t = tiers[i];
+      const pmTxt = p.pm > 0 ? `+${p.pm}` : `${p.pm}`;
+      return `<div class="rf-m5-card ${t.key}">
+        <div class="rf-m5-tier">
+          <div class="rf-m5-badge">${t.label}</div>
+          <div class="rf-m5-idx">${p.score.toFixed(1)}</div>
+          <div class="rf-m5-subidx">Impact Index</div>
+        </div>
+        <div class="rf-m5-ava">
+          <img class="face" alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${Number(p.personId)}.png" onerror="this.style.visibility='hidden'">
+          <img class="team" alt="" src="${teamLogo(p.tri)}" onerror="this.style.display='none'">
+        </div>
+        <div class="rf-m5-info">
+          <div class="rf-m5-name">#${i + 1} ${esc(p.name)}</div>
+          <div class="rf-m5-meta">${esc(p.tri)}${p.pos ? ` • ${esc(p.pos)}` : ""}</div>
+          <div class="rf-m5-stats">
+            <div class="rf-m5-pill"><span>PTS</span>${p.pts}</div>
+            <div class="rf-m5-pill"><span>REB</span>${p.reb}</div>
+            <div class="rf-m5-pill"><span>AST</span>${p.ast}</div>
+            <div class="rf-m5-pill"><span>TS%</span>${p.tsPct}%</div>
+            <div class="rf-m5-pill"><span>FG%</span>${p.fgPct}%</div>
+            <div class="rf-m5-pill"><span>+/-</span>${pmTxt}</div>
+          </div>
+        </div>
+      </div>`;
+    }).join("") + `</div>`;
+  }
+
+  const phTime = iso => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Manila" });
+  const currentGame = () => (window.allSlateCache || []).find(x => x.gameId === openGame);
+
+  // Sariling taya ng viewer: naka-save lang sa phone niya
+  const BETS_KEY = "nbaViewerBets";
+  const STAT_LABELS = { PTS: "PTS", REB: "REB", AST: "AST", TPM: "3PM", PRA: "PRA", PR: "P+R", PA: "P+A", RA: "R+A", STL: "STL", BLK: "BLK" };
+  let viewerBets = {};
+  try { viewerBets = JSON.parse(localStorage.getItem(BETS_KEY)) || {}; } catch (e) {}
+  const saveBets = () => { try { localStorage.setItem(BETS_KEY, JSON.stringify(viewerBets)); } catch (e) {} };
+
+  // Mga pick at taya sa larong ito, kasama ang kasalukuyang stat mula sa boxscore
+  function myPicks() {
+    const players = boxGame ? [...(boxGame.awayTeam?.players || []), ...(boxGame.homeTeam?.players || [])] : [];
+    const isFinal = currentGame()?.gameStatus === 3 || boxGame?.gameStatus === 3;
+    const own = (viewerBets[openGame] || []).map((x, i) => ({ ...x, own: i }));
+    return own.concat((modelPicks[openGame] || []).filter(x => !x.void)).map(x => {
+      const p = players.find(y => nameKey(y.name) === nameKey(x.name));
+      let cur = null;
+      if (p && boxGame.gameStatus !== 1) {
+        const t = p.statistics || {};
+        const v = { PTS: t.points, REB: t.reboundsTotal, AST: t.assists, TPM: t.threePointersMade, STL: t.steals, BLK: t.blocks };
+        const parts = { PRA: ["PTS", "REB", "AST"], PR: ["PTS", "REB"], PA: ["PTS", "AST"], RA: ["REB", "AST"], SB: ["STL", "BLK"] }[x.stat] || [x.stat];
+        cur = parts.reduce((m, k) => m + (v[k] || 0), 0);
+      }
+      const side = x.side || "OVER";
+      let state = "";
+      if (cur !== null) {
+        if (side === "OVER") state = cur > x.line ? "hit" : isFinal ? "miss" : "";
+        else state = cur > x.line ? "miss" : isFinal && cur < x.line ? "hit" : "";
+      }
+      return { ...x, side, cur, state, id: p ? String(p.personId) : String(x.personId || "") };
+    });
+  }
+
+  function picksHtml() {
+    const all = myPicks();
+    const card = x => `<div class="rf-pick ${x.state}">
+        <div><span>${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
+        <small>${x.side} ${x.line} ${esc(x.statLabel || x.stat)}</small>
+        <div class="rf-bar"><i style="width:${x.cur === null ? 0 : Math.min(100, x.cur / x.line * 100)}%"></i></div>
+      </div>`;
+    const section = (title, list) => {
+      if (!list.length) return "";
+      const hits = list.filter(x => x.state === "hit").length, misses = list.filter(x => x.state === "miss").length;
+      return `<div class="rf-picks-title">${title} (${list.length})${hits || misses ? ` • ✅ ${hits} ❌ ${misses}` : ""} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div>`;
+    };
+    return section("💰 TAYA KO", all.filter(x => x.own != null)) +
+      section(myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
+  }
+
+  function openBetForm() {
+    const g = currentGame();
+    const names = new Set();
+    [boxGame?.awayTeam, boxGame?.homeTeam].forEach(t => (t?.players || []).forEach(p => names.add(p.name)));
+    if (g) preTeams(g).forEach(t => (preCache[t]?.players || []).forEach(p => names.add(p.name)));
+    $("betPlayer").innerHTML = `<option value="">Pumili ng player</option>` +
+      [...names].sort().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    $("betLine").value = "";
+    $("betMsg").textContent = names.size ? "" : "Wala pang listahan ng player. Isara at subukan ulit maya-maya.";
+    $("betModal").style.display = "flex";
+  }
+
+  function quarterScoresHtml() {
+    const a = boxGame?.awayTeam, h = boxGame?.homeTeam;
+    if (!a?.periods?.length || !h?.periods?.length || boxGame.gameStatus === 1) return "";
+    const count = Math.max(4, boxGame.period || 4);
+    const nums = Array.from({ length: count }, (v, i) => i + 1);
+    const row = t => `<tr><td>${esc(t.teamTricode)}</td>` + nums.map(n => {
+      const q = t.periods.find(x => x.period === n);
+      return `<td>${q && n <= (boxGame.period || 4) ? q.score : "-"}</td>`;
+    }).join("") + `<td>${t.score}</td></tr>`;
+    return `<table><tr><th></th>${nums.map(n => `<th>${periodLbl(n)}</th>`).join("")}<th>T</th></tr>${row(a)}${row(h)}</table>`;
+  }
+
+  // ---------- Bago magsimula ang laro: roster, season average, injury, at line ----------
+  const preCache = {};
+  function loadPreTeam(tri) {
+    const hit = preCache[tri];
+    if (!tri || (hit && (hit.players || hit.loading || Date.now() - hit.failedAt < 30000))) return;
+    preCache[tri] = { loading: true };
+    (async () => {
+      const team = ALL_30_TEAMS.find(t => t.abbr === tri);
+      const res = await fetch(`https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${team.id}/roster`, { signal: AbortSignal.timeout(12000) });
+      const athletes = (await res.json()).athletes || [];
+      if (!athletes.length) throw new Error("walang roster");
+      const players = await Promise.all(athletes.map(async a => ({
+        id: a.id, name: a.fullName, tri, pos: a.position ? a.position.abbreviation : "",
+        logs: await fetchEspnSeasonLog(a.fullName, a.id)
+      })));
+      preCache[tri] = { players };
+    })().catch(() => { preCache[tri] = { failedAt: Date.now() }; })
+      .finally(() => { if (openGame) render(); });
+  }
+
+  const injuryOf = name => injuryMap[nameKey(name)];
+  const isOut = name => injuryOf(name)?.status === "OUT";
+  const injTag = name => {
+    const inj = injuryOf(name);
+    return inj ? `<span class="rf-tag${inj.status === "OUT" ? "" : " gtd"}" title="${esc(inj.detail || "")}">${esc(inj.status)}</span>` : "";
+  };
+  const face = id => id ? `<img class="rf-face" alt="" src="https://${espnCdn}/i/headshots/nba/players/full/${Number(id)}.png" onerror="this.style.visibility='hidden'">` : `<span class="rf-face"></span>`;
+
+  // Season at huling 5 average, hindi kasama ang mga larong hindi naglaro
+  function averages(logs) {
+    const played = (logs?.MIN || []).map((m, i) => i).filter(i => logs.MIN[i] > 0);
+    if (!played.length) return null;
+    const newest = [...played].sort((a, b) => String(logs.labels[b]).localeCompare(String(logs.labels[a])));
+    const avg = (idx, k) => idx.reduce((m, i) => m + logs[k][i], 0) / idx.length;
+    const set = idx => ({ MIN: avg(idx, "MIN"), PTS: avg(idx, "PTS"), REB: avg(idx, "REB"), AST: avg(idx, "AST"), TPM: avg(idx, "TPM") });
+    return { gp: played.length, season: set(newest), last5: set(newest.slice(0, 5)), newest };
+  }
+
+  function statsOf(player, stat) {
+    const parts = { PRA: ["PTS", "REB", "AST"], PR: ["PTS", "REB"], PA: ["PTS", "AST"], RA: ["REB", "AST"], SB: ["STL", "BLK"] }[stat] || [stat];
+    const a = averages(player?.logs);
+    return a ? a.newest.slice(0, 5).map(i => parts.reduce((m, k) => m + (player.logs[k]?.[i] || 0), 0)) : [];
+  }
+
+  // Naka-save na FanDuel / book line lang, walang dagdag na API credits
+  function savedLines(name) {
+    return ["PTS", "REB", "AST", "TPM"].map(stat => {
+      const key = bookKey(openGame, name, stat);
+      const line = bookLines[key] ?? autoLines[key];
+      if (line === undefined) return "";
+      const o = bookLines[key] !== undefined ? bookOdds[key] : autoOdds[key];
+      return `${stat === "TPM" ? "3PM" : stat} ${line}${o && o.point === line && o.over ? ` (${o.over.toFixed(2)})` : ""}`;
+    }).filter(Boolean).join(" • ");
+  }
+
+  const preTeams = g => [g.awayTeam.teamTricode, g.homeTeam.teamTricode];
+
+  function prePicksHtml(g) {
+    const picks = (modelPicks[openGame] || []).filter(x => !x.void);
+    if (!picks.length) return `<div class="rf-empty">Wala pang recommended pick sa larong ito.</div>`;
+    const all = preTeams(g).flatMap(t => preCache[t]?.players || []);
+    return `<div class="rf-picks-title">${myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS"}</div><div class="rf-cards">` +
+      picks.map(x => {
+        const p = all.find(y => nameKey(y.name) === nameKey(x.name));
+        const side = x.side || "OVER";
+        const passed = v => side === "OVER" ? v > x.line : v < x.line;
+        const last = statsOf(p, x.stat);
+        const edge = x.odds && x.prob != null ? NBAModel.edgeOf(x.prob, x.odds) : null;
+        return `<div class="rf-card">${face(p?.id)}<div class="rf-info">
+          <b>${esc(x.name)}</b>${injTag(x.name)}<br>
+          <em>${side} ${x.line} ${esc(x.statLabel || x.stat)}</em>${x.odds ? ` @ ${Number(x.odds).toFixed(2)}` : ""}<br>
+          ${x.prob != null ? `Tsansa <em>${Math.round(x.prob)}%</em>` : ""}${edge != null ? ` • Edge <span class="${edge > 0 ? "rf-up" : "rf-down"}">${edge > 0 ? "+" : ""}${Math.round(edge)}%</span>` : ""}
+          ${last.length ? `<br><span class="rf-dots">${[...last].reverse().map(v => `<i class="${passed(v) ? "ok" : ""}">${v}</i>`).join("")}</span> ${last.filter(passed).length} sa ${last.length} ${side === "OVER" ? "lumampas" : "bumaba"}` : ""}
+        </div></div>`;
+      }).join("") + `</div>`;
+  }
+
+  function preHtml(g) {
+    if (activeTab === "FEED") {
+      const mins = Math.ceil((Date.parse(g.gameDateTimeUTC) - Date.now()) / 60000);
+      const left = mins <= 0 ? "Magsisimula na" : mins >= 60 ? `${Math.floor(mins / 60)} oras ${mins % 60} min` : `${mins} min`;
+      const day = new Date(g.gameDateTimeUTC).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "Asia/Manila" });
+      return `<div class="rf-pre"><span>MAGSISIMULA SA</span><b>${left}</b><span>${day} • ${phTime(g.gameDateTimeUTC)} (oras sa Pinas)</span></div>` + prePicksHtml(g);
+    }
+
+    const tris = activeTab === "MYTHICAL" ? preTeams(g) : [preTeams(g)[activeTab === "AWAY" ? 0 : 1]];
+    const states = tris.map(t => preCache[t]);
+    if (states.some(s => !s || s.loading)) return `<div class="rf-empty">Kinukuha ang roster at season stats...</div>`;
+    if (states.some(s => !s.players)) return `<div class="rf-empty">⚠️ Hindi makuha ang roster. Susubukan ulit maya-maya.</div>`;
+    const rows = states.flatMap(s => s.players).map(p => ({ ...p, av: averages(p.logs) }));
+    const fmt = v => v.toFixed(1);
+
+    if (activeTab === "MYTHICAL") {
+      const score = p => p.av.season.PTS + p.av.season.REB * 1.2 + p.av.season.AST * 1.5;
+      const top = rows.filter(p => p.av && !isOut(p.name)).sort((a, b) => score(b) - score(a)).slice(0, 5);
+      if (!top.length) return `<div class="rf-empty">Wala pang season stats.</div>`;
+      return `<div class="rf-picks-title">👀 TOP 5 NA BABANTAYAN (season average, hindi kasama ang OUT)</div><div class="rf-pls">` +
+        top.map((p, i) => `<div class="rf-pl">${face(p.id)}<div class="rf-info">
+          <b>#${i + 1} ${esc(p.name)}</b>${injTag(p.name)}<br>
+          ${esc(p.tri)}${p.pos ? ` • ${esc(p.pos)}` : ""} • <em>${fmt(p.av.season.PTS)} PTS • ${fmt(p.av.season.REB)} REB • ${fmt(p.av.season.AST)} AST</em>
+        </div></div>`).join("") + `</div>`;
+    }
+
+    const hurt = rows.filter(p => injuryOf(p.name));
+    const injBox = !injuriesLoaded ? `<div class="rf-inj-box ok">Hindi pa nakukuha ang injury report.</div>`
+      : hurt.length ? `<div class="rf-inj-box">🚑 INJURY REPORT<br>${hurt.map(p => `${injTag(p.name)}${esc(p.name)}`).join("<br>")}</div>`
+      : `<div class="rf-inj-box ok">✅ Walang nakalista sa injury report.</div>`;
+    const picked = new Set((modelPicks[openGame] || []).filter(x => !x.void).map(x => nameKey(x.name)));
+    rows.sort((a, b) => (b.av?.season.MIN ?? -1) - (a.av?.season.MIN ?? -1));
+    return injBox + `<div class="rf-pls">` + rows.map(p => {
+      const lines = savedLines(p.name);
+      const line = (label, s) => `${label}: <em>${fmt(s.PTS)} PTS • ${fmt(s.REB)} REB • ${fmt(s.AST)} AST • ${fmt(s.TPM)} 3PM</em> • ${fmt(s.MIN)} min`;
+      return `<div class="rf-pl${isOut(p.name) ? " out" : ""}">${face(p.id)}<div class="rf-info">
+        <b>${esc(p.name)}</b>${p.pos ? `${esc(p.pos)} ` : ""}${picked.has(nameKey(p.name)) ? `<span class="rf-tag pick">⭐ PICK</span>` : ""}${injTag(p.name)}<br>
+        ${p.av ? `${line(`Season (${p.av.gp} laro)`, p.av.season)}<br>${line(`Huling ${Math.min(5, p.av.gp)}`, p.av.last5)}` : "Wala pang laro ngayong season"}
+        ${lines ? `<br>FanDuel/Book: <em>${lines}</em>` : ""}
+      </div></div>`;
+    }).join("") + `</div>`;
+  }
+
+  function renderPreGame(g) {
+    preTeams(g).forEach(loadPreTeam);
+    const list = $("feedList");
+    const html = preHtml(g);
+    // Huwag i-redraw kung walang nagbago, para hindi kumurap tuwing 5 segundo
+    if (list.firstElementChild?.className === "rf-prewrap" && list.dataset.pre === html) return;
+    list.dataset.pre = html;
+    list.innerHTML = `<div class="rf-prewrap">${html}</div>`;
+  }
+
+  function renderSlate() {
+    const slate = window.allSlateCache || [];
+    const el = $("feedSlate");
+    if (!slate.length) { el.innerHTML = ""; return; }
+    const rank = x => x.gameStatus === 2 ? 0 : x.gameStatus === 1 ? 1 : 2;
+    const time = x => Date.parse(x.gameDateTimeUTC) || 0;
+    const sorted = [...slate].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? time(b) - time(a) : time(a) - time(b)));
+    el.innerHTML = sorted.map(x => {
+      const a = x.awayTeam, h = x.homeTeam;
+      const aSc = Number(a.score) || 0, hSc = Number(h.score) || 0;
+      const st = x.gameStatus === 3 ? "Final" : x.gameStatus === 2 ? (x.gameStatusText || "LIVE") : x.gameDateTimeUTC ? phTime(x.gameDateTimeUTC) : "Pre";
+      return `<div class="rf-mini${x.gameId === openGame ? " active" : ""}" data-gid="${esc(x.gameId)}">
+        <div class="rf-mini-st">${esc(st)}</div>
+        <div class="rf-mini-sc">
+          <img src="${teamLogo(a.teamTricode)}" onerror="this.style.visibility='hidden'">
+          <span class="${aSc > hSc ? "win" : ""}">${aSc}</span>
+          <span style="color:#52525b">-</span>
+          <span class="${hSc > aSc ? "win" : ""}">${hSc}</span>
+          <img src="${teamLogo(h.teamTricode)}" onerror="this.style.visibility='hidden'">
+        </div>
+      </div>`;
+    }).join("");
+    el.querySelectorAll(".rf-mini").forEach(btn => {
+      btn.onclick = () => {
+        const gid = btn.dataset.gid;
+        if (gid === openGame) return;
+        openGame = gid; resetView();
+        $("feedPlayer").innerHTML = "";
+        $("feedList").innerHTML = `<div class="rf-empty">Loading...</div>`;
+        render(); load();
+      };
+    });
+    attachDragScroll(el, 1.6);
+  }
+
+  function resetView() {
+    filter = "ALL"; activeTab = "FEED"; actions = []; boxGame = null; busy = false; quarter = 0; onlyPicks = false;
+    stamp(""); $("feedList").scrollTop = 0;
+  }
+
+  function render() {
+    window.feedGameId = openGame;
+    loadCareer();
+    const g = (window.allSlateCache || []).find(x => x.gameId === openGame);
+    const last = actions[actions.length - 1] || {};
+    const isFinal = g && g.gameStatus === 3;
+    const isLive = g && g.gameStatus === 2;
+    const awayTri = g?.awayTeam?.teamTricode || boxGame?.awayTeam?.teamTricode || "";
+    const homeTri = g?.homeTeam?.teamTricode || boxGame?.homeTeam?.teamTricode || "";
+
+    renderSlate();
+
+    const total = (x, y) => (Number(x) || 0) + (Number(y) || 0);
+    const usePbp = !!g && total(last.scoreAway, last.scoreHome) >= total(g.awayTeam.score, g.homeTeam.score);
+    const awayScore = Number(g ? (usePbp ? last.scoreAway : g.awayTeam.score) : 0) || 0;
+    const homeScore = Number(g ? (usePbp ? last.scoreHome : g.homeTeam.score) : 0) || 0;
+    const dateStr = g?.gameDateTimeUTC
+      ? new Date(g.gameDateTimeUTC).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" })
+      : "";
+    const statusTxt = isFinal ? "Final" : (last.period ? `${periodLbl(last.period)} ${clockRaw(last.clock).text}` : (g?.gameStatus === 1 && g.gameDateTimeUTC ? phTime(g.gameDateTimeUTC) : g?.gameStatusText || "Pre-Game"));
+    const isPre = g?.gameStatus === 1 && !actions.length;
+
+    $("feedHero").innerHTML = g ? `
+      <div class="rf-side">
+        <img class="rf-hlogo" src="${teamLogo(awayTri)}" onerror="this.style.visibility='hidden'">
+        <div>
+          <div class="rf-hscore${awayScore >= homeScore ? " lead" : ""}">${isPre ? "-" : awayScore}</div>
+          <div class="rf-hname">${esc(teamName(awayTri))}</div>
+        </div>
+      </div>
+      <div class="rf-center">
+        <div class="rf-status${isLive ? " live" : ""}">${esc(statusTxt)}</div>
+        <div class="rf-date">${esc(dateStr)}</div>
+      </div>
+      <div class="rf-side home">
+        <div>
+          <div class="rf-hscore${homeScore >= awayScore ? " lead" : ""}">${isPre ? "-" : homeScore}</div>
+          <div class="rf-hname">${esc(teamName(homeTri))}</div>
+        </div>
+        <img class="rf-hlogo" src="${teamLogo(homeTri)}" onerror="this.style.visibility='hidden'">
+      </div>` : "";
+
+    $("feedTabs").innerHTML = `
+      <button class="rf-tab${activeTab === "FEED" ? " active" : ""}" data-tab="FEED">Feed ▾</button>
+      <button class="rf-tab${activeTab === "MYTHICAL" ? " active" : ""}" data-tab="MYTHICAL">Mythical 5</button>
+      <button class="rf-tab${activeTab === "AWAY" ? " active" : ""}" data-tab="AWAY">${esc(awayTri || "Away")}</button>
+      <button class="rf-tab${activeTab === "HOME" ? " active" : ""}" data-tab="HOME">${esc(homeTri || "Home")}</button>`;
+    $("feedTabs").querySelectorAll(".rf-tab").forEach(b => {
+      b.onclick = () => {
+        activeTab = b.dataset.tab;
+        $("feedList").scrollTop = 0;
+        render();
+      };
+    });
+
+    const isFeedTab = activeTab === "FEED";
+    $("feedFilterBar").style.display = isFeedTab && !isPre ? "flex" : "none";
+    $("feedScores").innerHTML = quarterScoresHtml();
+    const tracker = $("feedPicks"), keepPicks = tracker.scrollTop;
+    const html = picksHtml();
+    // sa pre-game, may sariling cards na ang picks, kaya taya lang ang nasa taas
+    tracker.innerHTML = isPre && !(viewerBets[openGame] || []).length ? "" : html;
+    tracker.style.display = tracker.innerHTML ? "" : "none";
+    tracker.scrollTop = keepPicks;
+
+    if (isPre) { renderPreGame(g); return; }
+
+    if (activeTab === "MYTHICAL") {
+      renderMythical5();
+      return;
+    }
+    if (activeTab === "AWAY" || activeTab === "HOME") {
+      renderTeamBoxscore(activeTab === "AWAY" ? boxGame?.awayTeam : boxGame?.homeTeam);
+      return;
+    }
+
+    const mine = new Set(myPicks().map(x => x.id).filter(Boolean));
+    if (!mine.size) onlyPicks = false;
+    $("feedMine").style.display = mine.size ? "" : "none";
+    $("feedMine").classList.toggle("on", onlyPicks);
+    const lastQ = Math.max(4, ...actions.map(a => a.period || 0));
+    $("feedQuarters").innerHTML = [0, ...Array.from({ length: lastQ }, (v, i) => i + 1)]
+      .map(n => `<button class="rf-chip${quarter === n ? " on" : ""}" data-q="${n}">${n ? periodLbl(n) : "Lahat"}</button>`).join("");
+
+    const players = new Map();
+    actions.forEach(a => {
+      if (a.personId && a.playerNameI) players.set(String(a.personId), `${a.playerNameI} (${a.teamTricode || ""})`);
+    });
+    const sel = $("feedPlayer");
+    if (sel.options.length !== players.size + 1) {
+      sel.innerHTML = `<option value="ALL">Lahat ng player</option>` +
+        [...players].sort((x, y) => x[1].localeCompare(y[1])).map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join("");
+      sel.value = filter;
+    }
+
+    const list = $("feedList");
+    const keep = list.scrollTop, before = list.scrollHeight;
+    const rows = buildRows(actions).filter(r => {
+      if (quarter && (r.isDivider ? r.period : r.a.period) !== quarter) return false;
+      if (r.isDivider) return filter === "ALL" && !onlyPicks;
+      if (onlyPicks && !mine.has(String(r.a.personId)) && !mine.has(String(r.a.assistPersonId))) return false;
+      if (filter !== "ALL" && String(r.a.personId) !== filter && String(r.a.assistPersonId) !== filter) return false;
+      return true;
+    });
+
+    list.innerHTML = rows.map(r => {
+      if (r.isDivider) return `<div class="rf-divider">${esc(r.text)}</div>`;
+      const c = clockRaw(r.a.clock);
+      const clutch = r.a.period >= 4 && c.min < 2;
+      const hot = String(r.streak || "").startsWith("🔥");
+      // Tuloy ang galaw ng apoy kahit nagre-refresh ang listahan
+      const now = performance.now() / 1000;
+      const fire = hot ? `<span class="rf-fire">${[-4, 8, 19, 30, 40].map((x, i) => `<i style="left:${x}px;--d:-${((now + i * .31) % .8).toFixed(2)}s"></i>`).join("")}</span>` : "";
+      return `<div class="rf-row${r.made ? " made" : ""}${hot ? " onfire" : ""}" style="--t:-${(now % 1.4).toFixed(2)}s">
+        <div class="rf-ava-wrap">${fire}
+          <img class="rf-img" alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${Number(r.a.personId)}.png" onerror="this.style.visibility='hidden'">
+          <img class="rf-tbadge" alt="" src="${teamLogo(r.a.teamTricode)}" onerror="this.style.display='none'">
+          ${r.emoji ? `<span class="rf-ebadge">${r.emoji}</span>` : ""}
+        </div>
+        <div class="rf-body">
+          <div class="rf-meta">
+            <img src="${teamLogo(awayTri)}" onerror="this.style.display='none'">
+            <span>${esc(r.a.scoreAway)}-${esc(r.a.scoreHome)}</span>
+            <img src="${teamLogo(homeTri)}" onerror="this.style.display='none'">
+            <span class="rf-clock${clutch ? " clutch" : ""}">${periodLbl(r.a.period)} ${c.text}</span>
+          </div>
+          <div class="rf-title">${esc(r.title)}${myPicks().filter(x => x.id === String(r.a.personId)).map(x => `<span class="rf-tag pick" style="margin-left:6px">⭐ ${esc(x.side)} ${x.line} ${esc(x.statLabel || x.stat)}</span>`).join("")}</div>
+          <div class="rf-sub">${esc(r.sub)}</div>
+          ${r.sub2 ? `<div class="rf-sub">${esc(r.sub2)}</div>` : ""}
+          ${r.details.map(d => `<div class="rf-streak">${esc(d)}</div>`).join("")}
+        </div>
+      </div>`;
+    }).join("") || `<div class="rf-empty">Wala pang plays para sa filter na ito.</div>`;
+
+    if (keep > 0) list.scrollTop = keep + list.scrollHeight - before;
+  }
+
+  function stamp(text) {
+    let el = $("feedStamp");
+    if (!el) {
+      $("feedList").insertAdjacentHTML("beforebegin", '<div id="feedStamp" style="font-size:11px;color:#a1a1aa;text-align:center;padding:4px"></div>');
+      el = $("feedStamp");
+    }
+    el.textContent = text;
+  }
+
+  async function load() {
+    if (busy || !openGame) return;
+    busy = true;
+    const id = openGame;
+    const g = currentGame();
+    if (g && g.gameStatus === 1 && Date.now() < Date.parse(g.gameDateTimeUTC)) {
+      stamp("");
+      render();
+      busy = false;
+      return;
+    }
+    try {
+      const [pbpRes, bxRes] = await Promise.all([
+        fetch(`/api/playbyplay?gameId=${id}`, { signal: AbortSignal.timeout(12000) }).catch(() => null),
+        fetch(`/api/boxscore?gameId=${id}`, { signal: AbortSignal.timeout(12000) }).catch(() => null)
+      ]);
+      if (id === openGame) {
+        if (pbpRes && pbpRes.ok) {
+          const pbp = await pbpRes.json();
+          actions = pbp.game?.actions || [];
+          stamp(`Huling kuha: ${new Date().toLocaleTimeString("en-US")}`);
+        }
+        if (bxRes && bxRes.ok) {
+          const bx = await bxRes.json();
+          boxGame = bx.game || null;
+        }
+        if (!pbpRes || !pbpRes.ok) stamp("⚠️ Hindi makakuha ng bagong plays, sinusubukan ulit...");
+        render();
+      }
+    } catch (e) {
+      if (id === openGame && !actions.length && !boxGame) {
+        $("feedList").innerHTML = `<div class="rf-empty">Walang data. Baka hindi pa nagsisimula ang laro.</div>`;
+      }
+    }
+    busy = false;
+  }
+
+  $("feedBtn").onclick = () => {
+    if (!selectedGameId) return;
+    openGame = selectedGameId; resetView();
+    $("feedPlayer").innerHTML = "";
+    $("feedList").innerHTML = `<div class="rf-empty">Loading...</div>`;
+    $("feedBox").style.display = "flex";
+    render(); load();
+    clearInterval(timer);
+    timer = setInterval(load, 5000);
+  };
+  $("feedMine").onclick = () => { onlyPicks = !onlyPicks; $("feedList").scrollTop = 0; render(); };
+  $("feedQuarters").onclick = e => {
+    if (!e.target.dataset.q) return;
+    quarter = Number(e.target.dataset.q); $("feedList").scrollTop = 0; render();
+  };
+  $("feedPicks").onclick = e => {
+    const del = e.target.closest(".rf-del");
+    if (del) { viewerBets[openGame].splice(Number(del.dataset.del), 1); saveBets(); render(); return; }
+    if (e.target.closest(".rf-picks-title")) $("feedPicks").classList.toggle("shut");
+  };
+  $("feedAddBet").onclick = openBetForm;
+  $("betCancel").onclick = () => { $("betModal").style.display = "none"; };
+  $("betForm").onsubmit = e => {
+    e.preventDefault();
+    const name = $("betPlayer").value, stat = $("betStat").value, line = Number($("betLine").value);
+    if (!name || !(line > 0)) { $("betMsg").textContent = "Pumili ng player at ilagay ang line."; return; }
+    (viewerBets[openGame] || (viewerBets[openGame] = [])).push({ name, stat, statLabel: STAT_LABELS[stat], line, side: $("betSide").value });
+    saveBets();
+    $("betModal").style.display = "none";
+    $("feedPicks").classList.remove("shut");
+    render();
+  };
+  $("feedClose").style.display = "none"; // viewer: ito lang ang screen
+  $("feedBtn").style.display = "none";
+  $("feedPlayer").onchange = e => { filter = e.target.value; $("feedList").scrollTop = 0; render(); };
+})();

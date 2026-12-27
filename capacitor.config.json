@@ -1,6 +1,6 @@
 {
   "appId": "com.nbapicks.viewer",
-  "appName": "NBA Picks",
+  "appName": "NBA Props Lab",
   "webDir": "www",
   "plugins": {
     "CapacitorHttp": {

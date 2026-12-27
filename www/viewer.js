@@ -222,7 +222,10 @@ async function loadPicks() {
   try {
     const url = window.PICKS_URL || "picks.json";
     const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`, { cache: "no-store" });
-    if (res.ok) modelPicks = (await res.json()).games || {};
+    if (res.ok) {
+      modelPicks = (await res.json()).games || {};
+      Object.entries(modelPicks).forEach(([id, list]) => { myLocks[id] = list.some(x => x.locked); });
+    }
   } catch (e) {}
 }
 

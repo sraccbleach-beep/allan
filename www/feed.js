@@ -199,6 +199,10 @@
     .rf-hero{padding:10px 12px;gap:8px}.rf-hlogo{width:38px;height:38px}.rf-hscore{font-size:30px}
     .rf-side{gap:8px}.rf-center{min-width:80px}
     .rf-row,.rf-bx-row{padding:12px;gap:12px}.rf-title{font-size:16px}
+    #feedPicks{max-height:38vh}
+    .rf-picks{grid-template-columns:1fr 1fr;gap:6px;padding:4px 10px 8px}
+    .rf-pick{font-size:11px;padding:6px 8px;min-width:0}
+    .rf-pick div{flex-wrap:wrap;gap:2px}
   }
   `;
   document.head.appendChild(css);

@@ -189,9 +189,9 @@
   .rf-tag{display:inline-block;font-size:10px;font-weight:900;border-radius:5px;padding:0 6px;margin-right:4px;background:#7f1d1d;color:#fecaca}
   .rf-tag.gtd{background:#713f12;color:#fde68a}.rf-tag.pick{background:#064e3b;color:#6ee7b7}
   #feedPicks .rf-picks-title{cursor:pointer;padding-bottom:8px}
-  #feedPicks .rf-fold::after{content:"▾ itupi"}
-  #feedPicks.shut .rf-fold::after{content:"▸ ipakita"}
-  #feedPicks.shut .rf-picks{display:none}
+#feedPicks .rf-fold::after{content:"▾ itupi"}
+#feedPicks .shut .rf-fold::after{content:"▸ ipakita"}
+#feedPicks .shut .rf-picks{display:none}
   .rf-slate::-webkit-scrollbar,.rf-bx-scroll::-webkit-scrollbar{display:none}
   @media (max-width:700px){
     #feedBox{padding:0}
@@ -234,7 +234,9 @@
     </div></div>
     <div id="betModal"><form id="betForm">
       <b>➕ I-track ang taya mo</b>
-      <select id="betPlayer"></select>
+      <select id="betParlay"></select>
+<input id="betParlayName" maxlength="30" placeholder="Pangalan ng bagong parlay" style="display:none">
+<select id="betPlayer"></select>
       <select id="betStat">
         <option value="PTS">Points (PTS)</option><option value="REB">Rebounds (REB)</option><option value="AST">Assists (AST)</option>
         <option value="TPM">3-Pointers (3PM)</option><option value="PRA">PTS+REB+AST</option><option value="PR">PTS+REB</option>
@@ -732,23 +734,42 @@
     });
   }
 
-  function picksHtml() {
-    const all = myPicks();
-    const card = x => `<div class="rf-pick ${x.state}">
-        <div><span>${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
-        <small>${x.side} ${x.line} ${esc(x.statLabel || x.stat)}</small>
-        <div class="rf-bar"><i style="width:${x.cur === null ? 0 : Math.min(100, x.cur / x.line * 100)}%"></i></div>
-      </div>`;
-    const section = (title, list) => {
-      if (!list.length) return "";
-      const hits = list.filter(x => x.state === "hit").length, misses = list.filter(x => x.state === "miss").length;
-      return `<div class="rf-picks-title">${title} (${list.length})${hits || misses ? ` • ✅ ${hits} ❌ ${misses}` : ""} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div>`;
-    };
-    return section("💰 TAYA KO", all.filter(x => x.own != null)) +
-      section(myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
-  }
-
-  function openBetForm() {
+  // Nakatuping listahan (bawat laro, bawat seksyon)
+const FOLD_KEY = "nbaViewerFolds";
+let folds = {};
+try { folds = JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch (e) {}
+const saveFolds = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(folds)); } catch (e) {} };
+const parlayOf = x => x.parlay || "Parlay 1"; // lumang taya na walang pangalan
+function picksHtml() {
+const all = myPicks();
+const card = x => `<div class="rf-pick ${x.state}">
+<div><span>${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
+<small>${x.side} ${x.line} ${esc(x.statLabel || x.stat)}</small>
+<div class="rf-bar"><i style="width:${x.cur === null ? 0 : Math.min(100, x.cur / x.line * 100)}%"></i></div>
+</div>`;
+const section = (key, title, list, isParlay) => {
+if (!list.length) return "";
+const hits = list.filter(x => x.state === "hit").length, misses = list.filter(x => x.state === "miss").length;
+let score = hits || misses ? ` • ✅ ${hits} ❌ ${misses}` : "";
+if (isParlay && misses) score += " • TALO NA";
+else if (isParlay && hits === list.length) score += " • PANALO";
+const id = `${openGame}|${key}`;
+return `<div class="${folds[id] ? "shut" : ""}"><div class="rf-picks-title" data-fold="${esc(id)}">${title} (${list.length})${score} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div></div>`;
+};
+const own = all.filter(x => x.own != null);
+return [...new Set(own.map(parlayOf))].map(n => section(`own:${n}`, `💰 ${esc(n)}`, own.filter(x => parlayOf(x) === n), true)).join("") +
+section("model", myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
+}
+function fillParlays(selected) {
+const used = (viewerBets[openGame] || []).map(parlayOf);
+const names = [...new Set([...used, "Points parlay", "3PM parlay", "Assorted"])];
+$("betParlay").innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") +
+`<option value="__new">➕ Ibang pangalan…</option>`;
+$("betParlay").value = selected || used[used.length - 1] || names[0];
+$("betParlayName").value = "";
+$("betParlayName").style.display = "none";
+}
+function openBetForm() {
     const g = currentGame();
     const names = new Set();
     [boxGame?.awayTeam, boxGame?.homeTeam].forEach(t => (t?.players || []).forEach(p => names.add(p.name)));
@@ -756,6 +777,7 @@
     $("betPlayer").innerHTML = `<option value="">Pumili ng player</option>` +
       [...names].sort().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
     $("betLine").value = "";
+fillParlays();
     $("betMsg").textContent = names.size ? "" : "Wala pang listahan ng player. Isara at subukan ulit maya-maya.";
     $("betModal").style.display = "flex";
   }
@@ -1068,7 +1090,7 @@
             <img src="${teamLogo(homeTri)}" onerror="this.style.display='none'">
             <span class="rf-clock${clutch ? " clutch" : ""}">${periodLbl(r.a.period)} ${c.text}</span>
           </div>
-          <div class="rf-title">${esc(r.title)}${myPicks().filter(x => x.id === String(r.a.personId)).map(x => `<span class="rf-tag pick" style="margin-left:6px">⭐ ${esc(x.side)} ${x.line} ${esc(x.statLabel || x.stat)}</span>`).join("")}</div>
+          <div class="rf-title">${esc(r.title)}${myPicks().filter(x => x.id === String(r.a.personId)).filter((x, i, l) => l.findIndex(y => y.side === x.side && y.line === x.line && y.stat === x.stat) === i).map(x => `<span class="rf-tag pick" style="margin-left:6px">⭐ ${esc(x.side)} ${x.line} ${esc(x.statLabel || x.stat)}</span>`).join("")}</div>
           <div class="rf-sub">${esc(r.sub)}</div>
           ${r.sub2 ? `<div class="rf-sub">${esc(r.sub2)}</div>` : ""}
           ${r.details.map(d => `<div class="rf-streak">${esc(d)}</div>`).join("")}
@@ -1143,18 +1165,29 @@
   $("feedPicks").onclick = e => {
     const del = e.target.closest(".rf-del");
     if (del) { viewerBets[openGame].splice(Number(del.dataset.del), 1); saveBets(); render(); return; }
-    if (e.target.closest(".rf-picks-title")) $("feedPicks").classList.toggle("shut");
+    const title = e.target.closest("[data-fold]");
+if (!title) return;
+const id = title.dataset.fold;
+if (!(delete folds[id] && title.parentElement.classList.contains("shut"))) folds[id] = true;
+saveFolds(); render();
   };
   $("feedAddBet").onclick = openBetForm;
-  $("betCancel").onclick = () => { $("betModal").style.display = "none"; };
+  $("betParlay").onchange = () => {
+const custom = $("betParlay").value === "__new";
+$("betParlayName").style.display = custom ? "" : "none";
+if (custom) $("betParlayName").focus();
+};
+$("betCancel").onclick = () => { $("betModal").style.display = "none"; };
   $("betForm").onsubmit = e => {
     e.preventDefault();
     const name = $("betPlayer").value, stat = $("betStat").value, line = Number($("betLine").value);
-    if (!name || !(line > 0)) { $("betMsg").textContent = "Pumili ng player at ilagay ang line."; return; }
-    (viewerBets[openGame] || (viewerBets[openGame] = [])).push({ name, stat, statLabel: STAT_LABELS[stat], line, side: $("betSide").value });
+    const parlay = $("betParlay").value === "__new" ? $("betParlayName").value.trim() : $("betParlay").value;
+if (!parlay) { $("betMsg").textContent = "Lagyan ng pangalan ang parlay."; return; }
+if (!name || !(line > 0)) { $("betMsg").textContent = "Pumili ng player at ilagay ang line."; return; }
+    (viewerBets[openGame] || (viewerBets[openGame] = [])).push({ parlay, name, stat, statLabel: STAT_LABELS[stat], line, side: $("betSide").value });
     saveBets();
     $("betModal").style.display = "none";
-    $("feedPicks").classList.remove("shut");
+delete folds[`${openGame}|own:${parlay}`]; saveFolds();
     render();
   };
   $("feedClose").style.display = "none"; // viewer: ito lang ang screen

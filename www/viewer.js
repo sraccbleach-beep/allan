@@ -253,7 +253,7 @@ async function startViewer() {
   const withPicks = slate.filter(g => (modelPicks[g.gameId] || []).length);
   const first = withPicks.find(g => g.gameStatus === 2) || withPicks.find(g => g.gameStatus === 1)
     || slate.find(g => g.gameStatus === 2) || withPicks[0] || slate[0];
-  if (!first) { document.getElementById("boot").textContent = "Walang makuhang laro. Sinusubukan ulit..."; return setTimeout(startViewer, 10000); }
+  if (!first) { document.getElementById("boot").textContent = "Couldn't find any games. Retrying..."; return setTimeout(startViewer, 10000); }
   selectedGameId = first.gameId;
   document.getElementById("boot").remove();
   document.getElementById("feedBtn").onclick();

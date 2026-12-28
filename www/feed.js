@@ -735,41 +735,41 @@
   }
 
   // Nakatuping listahan (bawat laro, bawat seksyon)
-const FOLD_KEY = "nbaViewerFolds";
-let folds = {};
-try { folds = JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch (e) {}
-const saveFolds = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(folds)); } catch (e) {} };
-const parlayOf = x => x.parlay || "Parlay 1"; // lumang taya na walang pangalan
-function picksHtml() {
-const all = myPicks();
-const card = x => `<div class="rf-pick ${x.state}" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
+  const FOLD_KEY = "nbaViewerFolds";
+  let folds = {};
+  try { folds = JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch (e) {}
+  const saveFolds = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(folds)); } catch (e) {} };
+  const parlayOf = x => x.parlay || "Parlay 1"; // lumang taya na walang pangalan
+  function picksHtml() {
+    const all = myPicks();
+    const card = x => `<div class="rf-pick ${x.state}" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
 <div><span>${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
 <small>${x.side} ${x.line} ${esc(x.statLabel || x.stat)}</small>
 <div class="rf-bar"><i style="width:${x.cur === null ? 0 : Math.min(100, x.cur / x.line * 100)}%"></i></div>
 </div>`;
-const section = (key, title, list, isParlay) => {
-if (!list.length) return "";
-const hits = list.filter(x => x.state === "hit").length, misses = list.filter(x => x.state === "miss").length;
-let score = hits || misses ? ` • ✅ ${hits} ❌ ${misses}` : "";
-if (isParlay && misses) score += " • TALO NA";
-else if (isParlay && hits === list.length) score += " • PANALO";
-const id = `${openGame}|${key}`;
-return `<div class="${folds[id] ? "shut" : ""}"><div class="rf-picks-title" data-fold="${esc(id)}">${title} (${list.length})${score} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div></div>`;
-};
-const own = all.filter(x => x.own != null);
-return [...new Set(own.map(parlayOf))].map(n => section(`own:${n}`, `💰 ${esc(n)}`, own.filter(x => parlayOf(x) === n), true)).join("") +
-section("model", myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
-}
-function fillParlays(selected) {
-const used = (viewerBets[openGame] || []).map(parlayOf);
-const names = [...new Set([...used, "Points parlay", "3PM parlay", "Assorted"])];
-$("betParlay").innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") +
-`<option value="__new">➕ Ibang pangalan…</option>`;
-$("betParlay").value = selected || used[used.length - 1] || names[0];
-$("betParlayName").value = "";
-$("betParlayName").style.display = "none";
-}
-function openBetForm() {
+    const section = (key, title, list, isParlay) => {
+      if (!list.length) return "";
+      const hits = list.filter(x => x.state === "hit").length, misses = list.filter(x => x.state === "miss").length;
+      let score = hits || misses ? ` • ✅ ${hits} ❌ ${misses}` : "";
+      if (isParlay && misses) score += " • TALO NA";
+      else if (isParlay && hits === list.length) score += " • PANALO";
+      const id = `${openGame}|${key}`;
+      return `<div class="${folds[id] ? "shut" : ""}"><div class="rf-picks-title" data-fold="${esc(id)}">${title} (${list.length})${score} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div></div>`;
+    };
+    const own = all.filter(x => x.own != null);
+    return [...new Set(own.map(parlayOf))].map(n => section(`own:${n}`, `💰 ${esc(n)}`, own.filter(x => parlayOf(x) === n), true)).join("") +
+      section("model", myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
+  }
+  function fillParlays(selected) {
+    const used = (viewerBets[openGame] || []).map(parlayOf);
+    const names = [...new Set([...used, "Points parlay", "3PM parlay", "Assorted"])];
+    $("betParlay").innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") +
+      `<option value="__new">➕ Ibang pangalan…</option>`;
+    $("betParlay").value = selected || used[used.length - 1] || names[0];
+    $("betParlayName").value = "";
+    $("betParlayName").style.display = "none";
+  }
+  function openBetForm() {
     const g = currentGame();
     const names = new Set();
     [boxGame?.awayTeam, boxGame?.homeTeam].forEach(t => (t?.players || []).forEach(p => names.add(p.name)));
@@ -777,7 +777,7 @@ function openBetForm() {
     $("betPlayer").innerHTML = `<option value="">Pumili ng player</option>` +
       [...names].sort().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
     $("betLine").value = "";
-fillParlays();
+    fillParlays();
     $("betMsg").textContent = names.size ? "" : "Wala pang listahan ng player. Isara at subukan ulit maya-maya.";
     $("betModal").style.display = "flex";
   }
@@ -802,6 +802,7 @@ fillParlays();
     preCache[tri] = { loading: true };
     (async () => {
       const team = ALL_30_TEAMS.find(t => t.abbr === tri);
+      if (!team) throw new Error(`Unknown team: ${tri}`);
       const res = await fetch(`https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${team.id}/roster`, { signal: AbortSignal.timeout(12000) });
       const athletes = (await res.json()).athletes || [];
       if (!athletes.length) throw new Error("walang roster");
@@ -952,6 +953,7 @@ fillParlays();
         if (gid === openGame) return;
         openGame = gid; resetView();
         $("feedPlayer").innerHTML = "";
+        $("feedPlayer").value = "ALL";
         $("feedList").innerHTML = `<div class="rf-empty">Loading...</div>`;
         render(); load();
       };
@@ -1166,28 +1168,30 @@ fillParlays();
     const del = e.target.closest(".rf-del");
     if (del) { viewerBets[openGame].splice(Number(del.dataset.del), 1); saveBets(); render(); return; }
     const title = e.target.closest("[data-fold]");
-if (!title) return;
-const id = title.dataset.fold;
-if (!(delete folds[id] && title.parentElement.classList.contains("shut"))) folds[id] = true;
-saveFolds(); render();
+    if (!title) return;
+    const id = title.dataset.fold;
+    if (folds[id]) delete folds[id];
+    else folds[id] = true;
+    saveFolds();
+    render();
   };
   $("feedAddBet").onclick = openBetForm;
   $("betParlay").onchange = () => {
-const custom = $("betParlay").value === "__new";
-$("betParlayName").style.display = custom ? "" : "none";
-if (custom) $("betParlayName").focus();
-};
-$("betCancel").onclick = () => { $("betModal").style.display = "none"; };
+    const custom = $("betParlay").value === "__new";
+    $("betParlayName").style.display = custom ? "" : "none";
+    if (custom) $("betParlayName").focus();
+  };
+  $("betCancel").onclick = () => { $("betModal").style.display = "none"; };
   $("betForm").onsubmit = e => {
     e.preventDefault();
     const name = $("betPlayer").value, stat = $("betStat").value, line = Number($("betLine").value);
     const parlay = $("betParlay").value === "__new" ? $("betParlayName").value.trim() : $("betParlay").value;
-if (!parlay) { $("betMsg").textContent = "Lagyan ng pangalan ang parlay."; return; }
-if (!name || !(line > 0)) { $("betMsg").textContent = "Pumili ng player at ilagay ang line."; return; }
+    if (!parlay) { $("betMsg").textContent = "Lagyan ng pangalan ang parlay."; return; }
+    if (!name || !(line > 0)) { $("betMsg").textContent = "Pumili ng player at ilagay ang line."; return; }
     (viewerBets[openGame] || (viewerBets[openGame] = [])).push({ parlay, name, stat, statLabel: STAT_LABELS[stat], line, side: $("betSide").value });
     saveBets();
     $("betModal").style.display = "none";
-delete folds[`${openGame}|own:${parlay}`]; saveFolds();
+    delete folds[`${openGame}|own:${parlay}`]; saveFolds();
     render();
   };
   // ---------- Player card: pindutin ang player para makita ang stats (view-only) ----------
@@ -1343,3 +1347,4 @@ delete folds[`${openGame}|own:${parlay}`]; saveFolds();
   $("feedBtn").style.display = "none";
   $("feedPlayer").onchange = e => { filter = e.target.value; $("feedList").scrollTop = 0; render(); };
 })();
+```[cite: 5]

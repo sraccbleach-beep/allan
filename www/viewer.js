@@ -157,7 +157,10 @@ async function fetchEspnSeasonLog(playerName, directEspnId = null, forceRefresh 
 }
 
 function priorGamesOnly(logs, cutoff) {
-  const keep = (logs.labels || []).map((l, i) => i).filter(i => String(logs.labels[i]).slice(0, 10) < cutoff);
+  const keep = (logs.labels || []).map((l, i) => i).filter(i => {
+    const d = String(logs.labels[i]).slice(0, 10);
+    return d && d < cutoff;
+  });
   const out = {};
   Object.keys(logs).forEach(k => { out[k] = Array.isArray(logs[k]) ? keep.map(i => logs[k][i]) : logs[k]; });
   return out;
@@ -167,6 +170,7 @@ function bookKey(gameId, name, stat) { return `${gameId}|${nameKey(name)}|${stat
 function getBookLine(key) { return bookLines[key] ?? autoLines[key]; }
 
 const oddsFetchedAt = {};
+let oddsMeta = {};
 const ODDS_MARKETS = {
   player_points: "PTS", player_rebounds: "REB", player_assists: "AST", player_threes: "TPM",
   player_points_rebounds_assists: "PRA", player_points_rebounds: "PR", player_points_assists: "PA", player_rebounds_assists: "RA",
@@ -176,7 +180,7 @@ const ODDS_MARKETS = {
 // Credits ng The Odds API, ayon sa pinakahuling kuha
 const CREDIT_RESERVE = 50;
 function creditsLeft() {
-  const last = Object.values(oddsMeta).filter(m => m.remaining >= 0)
+  const last = Object.values(oddsMeta).filter(m => m && m.remaining >= 0)
     .sort((a, b) => Date.parse(b.fetched) - Date.parse(a.fetched))[0];
   return last ? last.remaining : null;
 }
@@ -217,7 +221,6 @@ async function fetchInjuries(forceRefresh = false) {
   }
 }
 
-
 async function loadPicks() {
   try {
     const url = window.PICKS_URL || "picks.json";
@@ -253,7 +256,7 @@ async function startViewer() {
   const withPicks = slate.filter(g => (modelPicks[g.gameId] || []).length);
   const first = withPicks.find(g => g.gameStatus === 2) || withPicks.find(g => g.gameStatus === 1)
     || slate.find(g => g.gameStatus === 2) || withPicks[0] || slate[0];
-  if (!first) { document.getElementById("boot").textContent = "Couldn't find any games. Retrying..."; return setTimeout(startViewer, 10000); }
+  if (!first) { document.getElementById("boot").textContent = "Walang makuhang laro. Sinusubukan ulit..."; return setTimeout(startViewer, 10000); }
   selectedGameId = first.gameId;
   document.getElementById("boot").remove();
   document.getElementById("feedBtn").onclick();

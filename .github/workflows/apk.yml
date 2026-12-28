@@ -16,6 +16,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - name: Iisang signing key para patong lang ang update
+        env:
+          KEYSTORE: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE" || { echo "Walang DEBUG_KEYSTORE_B64 sa Secrets"; exit 1; }
+          mkdir -p ~/.android
+          echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
       - name: Itakda ang link ng picks.json
         run: echo "window.PICKS_URL = 'https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/picks.json';" > www/config.js
       - run: npm install

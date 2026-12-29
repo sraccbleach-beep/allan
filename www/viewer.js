@@ -65,6 +65,7 @@ function getRosterIds(tricode) {
       const host = ["site", "web", "api", "espn", "com"].join(".");
       const res = await fetch(`https://${host}/apis/site/v2/sports/basketball/nba/teams/${team.id}/roster`);
       const data = await res.json();
+      if (!res.ok || !data.athletes?.length) throw new Error("walang roster");
       const map = {};
       (data.athletes || []).forEach(a => { map[nameKey(a.fullName)] = { id: a.id, pos: a.position ? a.position.abbreviation : "-" }; });
       return map;
@@ -105,12 +106,13 @@ async function fetchEspnSeasonLog(playerName, directEspnId = null, forceRefresh 
     const idxStl = labels.indexOf("STL");
     const idxBlk = labels.indexOf("BLK");
     const idxMin = labels.indexOf("MIN");
+    const idxTo = labels.indexOf("TO"), idxFg = labels.indexOf("FG");
 
     const allEvents = [];
     const eventsMeta = lData.events || {};
 
     (lData.seasonTypes || []).forEach(st => {
-      if (st.displayName && !st.displayName.includes("Regular")) return;
+      if (st.displayName && !/Regular|Post/.test(st.displayName)) return;
       (st.categories || []).forEach(cat => {
         (cat.events || []).forEach(ev => {
           const stats = ev.stats || [];
@@ -129,6 +131,9 @@ async function fetchEspnSeasonLog(playerName, directEspnId = null, forceRefresh 
             REB: Number(stats[idxReb] || 0),
             AST: Number(stats[idxAst] || 0),
             TPM: tpm,
+            TO: Number(stats[idxTo] || 0),
+            FGM: Number(String(stats[idxFg] || "0-0").split("-")[0]),
+            FGA: Number(String(stats[idxFg] || "0-0").split("-")[1] || 0),
             STL: Number(stats[idxStl] || 0),
             BLK: Number(stats[idxBlk] || 0)
           });
@@ -154,6 +159,9 @@ async function fetchEspnSeasonLog(playerName, directEspnId = null, forceRefresh 
       TPM: allEvents.map(e => e.TPM),
       STL: allEvents.map(e => e.STL),
       BLK: allEvents.map(e => e.BLK),
+      TO: allEvents.map(e => e.TO),
+      FGM: allEvents.map(e => e.FGM),
+      FGA: allEvents.map(e => e.FGA),
       results: allEvents.map(e => e.res),
       dates: allEvents.map(e => e.et),
       labels: allEvents.map(e => `${e.date} ${e.atVs} ${e.opp} (${e.res})`),
@@ -385,6 +393,7 @@ function initApp() {
     const shown = id => document.getElementById(id).style.display === "flex";
     if (shown("plBox")) document.getElementById("plBox").click();
     else if (shown("betModal")) document.getElementById("betCancel").click();
+    else if (document.getElementById("home")?.style.display === "none") window.showHome();
     else App.exitApp();
   });
 }

@@ -2,7 +2,7 @@
 (function () {
   const nbaCdn = ["cdn", "nba", "com"].join(".");
   const espnCdn = ["a", "espncdn", "com"].join(".");
-  const slugMap = { NOP: "no", UTA: "utah" };
+  const slugMap = { NOP: "no", UTA: "utah", GSW: "gs", NYK: "ny", SAS: "sa", WAS: "wsh" };
   const teamLogo = abbr => {
     if (!abbr) return "";
     const slug = slugMap[abbr] || abbr.toLowerCase();
@@ -215,6 +215,16 @@
   #betForm button[type=submit]{background:#10b981;color:#022c22}
   #betMsg{font-size:12px;color:#f87171}
   `;
+  css.textContent += `
+  .rf-group{padding:14px 16px;border-bottom:1px solid #27272a}.rf-group h3{font-size:17px;margin-bottom:10px;color:#fff}
+  .rf-boxes{border:1px solid #a1841a;border-radius:12px;overflow:hidden}
+  .rf-box{padding:10px;text-align:center;font-size:15px;border-bottom:1px solid #a1841a;cursor:pointer}.rf-box:last-child{border:0}
+  .rf-box>b{display:block;color:#f5c518;margin:3px 0 6px}
+  .rf-table{overflow-x:auto}.rf-table table{border-collapse:collapse;font-size:15px;font-weight:700;white-space:nowrap}
+  .rf-table th{font-size:11px;color:#a1a1aa;padding:10px 9px}.rf-table td{padding:8px 9px;text-align:center}
+  .rf-table tr{cursor:pointer}.rf-table .rf-who{position:sticky;left:0;background:#000;display:flex;align-items:center;gap:8px;text-align:left;font-size:13px}
+  .rf-who .rf-face{width:38px;height:38px}.rf-who small{display:block;color:#71717a}
+  `;
   document.head.appendChild(css);
 
   document.body.insertAdjacentHTML("beforeend", `
@@ -277,11 +287,10 @@
       startX = e.pageX - el.offsetLeft;
       scrollLeft = el.scrollLeft;
     });
-    window.addEventListener("mouseup", () => {
-      if (!down) return;
+    ["mouseup", "mouseleave"].forEach(n => el.addEventListener(n, () => {
       down = false;
       el.classList.remove("dragging");
-    });
+    }));
     el.addEventListener("mousemove", e => {
       if (!down) return;
       e.preventDefault();
@@ -598,12 +607,14 @@
 
     const section = (title, group, cls) => group.length
       ? `<div class="rf-bx-sec${cls}"><span>${title}</span><span>${group.length}</span></div>${group.map(row).join("")}` : "";
+    const sx = {};
+    list.querySelectorAll(".rf-bx-row").forEach(r => { sx[r.dataset.pid] = r.querySelector(".rf-bx-scroll").scrollLeft; });
     list.innerHTML = live
       ? section("🟢 NASA COURT", players.filter(p => p.oncourt === "1"), " on")
         + section("🪑 BANGKO", players.filter(p => p.oncourt !== "1"), "")
       : players.map(row).join("");
 
-    list.querySelectorAll(".rf-bx-scroll").forEach(el => attachDragScroll(el, 1.5));
+    list.querySelectorAll(".rf-bx-scroll").forEach(el => { attachDragScroll(el, 1.5); el.scrollLeft = sx[el.closest(".rf-bx-row").dataset.pid] || 0; });
   }
 
   function renderMythical5() {
@@ -726,7 +737,9 @@
       }
       const side = x.side || "OVER";
       let state = "";
-      if (cur !== null) {
+      if (isFinal && p && p.played !== "1") state = "push dnp";
+      else if (cur !== null && isFinal && cur === Number(x.line)) state = "push";
+      else if (cur !== null) {
         if (side === "OVER") state = cur > x.line ? "hit" : isFinal ? "miss" : "";
         else state = cur > x.line ? "miss" : isFinal && cur < x.line ? "hit" : "";
       }
@@ -743,7 +756,7 @@
   function picksHtml() {
     const all = myPicks();
     const card = x => `<div class="rf-pick ${x.state}" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
-<div><span>${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
+<div><span>${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : x.state === "push dnp" ? "DNP (void) " : x.state === "push" ? "➖ PUSH " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
 <small>${x.side} ${x.line} ${esc(x.statLabel || x.stat)}</small>
 <div class="rf-bar"><i style="width:${x.cur === null ? 0 : Math.min(100, x.cur / x.line * 100)}%"></i></div>
 </div>`;
@@ -752,7 +765,7 @@
       const hits = list.filter(x => x.state === "hit").length, misses = list.filter(x => x.state === "miss").length;
       let score = hits || misses ? ` • ✅ ${hits} ❌ ${misses}` : "";
       if (isParlay && misses) score += " • TALO NA";
-      else if (isParlay && hits === list.length) score += " • PANALO";
+      else if (isParlay && hits && hits === list.filter(x => !x.state.startsWith("push")).length) score += " • PANALO";
       const id = `${openGame}|${key}`;
       return `<div class="${folds[id] ? "shut" : ""}"><div class="rf-picks-title" data-fold="${esc(id)}">${title} (${list.length})${score} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div></div>`;
     };
@@ -807,7 +820,7 @@
       const athletes = (await res.json()).athletes || [];
       if (!athletes.length) throw new Error("walang roster");
       const players = await Promise.all(athletes.map(async a => ({
-        id: a.id, name: a.fullName, tri, pos: a.position ? a.position.abbreviation : "",
+        id: a.id, jersey: a.jersey, name: a.fullName, tri, pos: a.position ? a.position.abbreviation : "",
         logs: await fetchEspnSeasonLog(a.fullName, a.id)
       })));
       preCache[tri] = { players };
@@ -856,20 +869,29 @@
     const picks = (modelPicks[openGame] || []).filter(x => !x.void);
     if (!picks.length) return `<div class="rf-empty">Wala pang recommended pick sa larong ito.</div>`;
     const all = preTeams(g).flatMap(t => preCache[t]?.players || []);
-    return `<div class="rf-picks-title">${myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS"}</div><div class="rf-cards">` +
-      picks.map(x => {
-        const p = all.find(y => nameKey(y.name) === nameKey(x.name));
-        const side = x.side || "OVER";
-        const passed = v => side === "OVER" ? v > x.line : v < x.line;
-        const last = statsOf(p, x.stat);
-        const edge = x.odds && x.prob != null ? x.prob - 100 / x.odds : null;
-        return `<div class="rf-card" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">${face(p?.id)}<div class="rf-info">
-          <b>${esc(x.name)}</b>${injTag(x.name)}<br>
-          <em>${side} ${x.line} ${esc(x.statLabel || x.stat)}</em>${x.odds ? ` @ ${Number(x.odds).toFixed(2)}` : ""}<br>
-          ${x.prob != null ? `Tsansa <em>${Math.round(x.prob)}%</em>` : ""}${edge != null ? ` • Edge <span class="${edge > 0 ? "rf-up" : "rf-down"}">${edge > 0 ? "+" : ""}${Math.round(edge)}%</span>` : ""}
-          ${last.length ? `<br><span class="rf-dots">${[...last].reverse().map(v => `<i class="${passed(v) ? "ok" : ""}">${v}</i>`).join("")}</span> ${last.filter(passed).length} sa ${last.length} ${side === "OVER" ? "lumampas" : "bumaba"}` : ""}
-        </div></div>`;
-      }).join("") + `</div>`;
+    const titles = { PTS: "Player Points", AST: "Player Assists", REB: "Player Rebounds", TPM: "Threes" };
+    const card = x => {
+      const p = all.find(y => nameKey(y.name) === nameKey(x.name));
+      const side = x.side || "OVER";
+      const passed = v => side === "OVER" ? v > x.line : v < x.line;
+      const last = statsOf(p, x.stat);
+      return `<div class="rf-box" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
+        <div>${esc(x.name)} ${side === "OVER" ? "O" : "U"} ${x.line} ${injTag(x.name)}</div>
+        <b>${x.odds ? Number(x.odds).toFixed(2) : side}</b>
+        ${last.length ? `<div class="rf-dots">${[...last].reverse().map(v => `<i class="${passed(v) ? "ok" : ""}">${v}</i>`).join("")} ${last.filter(passed).length}/${last.length}</div>` : ""}
+      </div>`;
+    };
+    return `<div class="rf-picks-title">${myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS"}</div>` +
+      [...new Set(picks.map(x => x.stat))].map(s => `<div class="rf-group"><h3>${esc(titles[s] || STAT_LABELS[s] || s)}</h3><div class="rf-boxes">${picks.filter(x => x.stat === s).map(card).join("")}</div></div>`).join("");
+  }
+
+  function statsTable(rows) {
+    const cols = ["PTS", "REB", "AST", "STL", "BLK", "TO", "MIN"];
+    const mean = (p, k) => { const a = p.av.newest; return a.reduce((m, i) => m + (p.logs[k]?.[i] || 0), 0) / a.length; };
+    const sum = (p, k) => p.av.newest.reduce((m, i) => m + (p.logs[k]?.[i] || 0), 0);
+    const body = rows.filter(p => p.av).sort((a, b) => b.av.season.PTS - a.av.season.PTS).map(p =>
+      `<tr data-pn="${esc(p.name)}"><td class="rf-who">${face(p.id)}<span>${esc(p.name)} ${injTag(p.name)}<small>${esc(p.pos)}${p.jersey ? ` · #${esc(p.jersey)}` : ""}</small></span></td><td>${p.av.gp}</td>${cols.map(k => `<td>${mean(p, k).toFixed(1)}</td>`).join("")}<td>${sum(p, "FGA") ? (sum(p, "FGM") / sum(p, "FGA") * 100).toFixed(1) : "-"}</td></tr>`).join("");
+    return `<div class="rf-table"><table><tr><th>PLAYER</th><th>G</th>${cols.map(k => `<th>${k}</th>`).join("")}<th>FG%</th></tr>${body}</table></div>`;
   }
 
   function preHtml(g) {
@@ -898,21 +920,7 @@
         </div></div>`).join("") + `</div>`;
     }
 
-    const hurt = rows.filter(p => injuryOf(p.name));
-    const injBox = !injuriesLoaded ? `<div class="rf-inj-box ok">Hindi pa nakukuha ang injury report.</div>`
-      : hurt.length ? `<div class="rf-inj-box">🚑 INJURY REPORT<br>${hurt.map(p => `${injTag(p.name)}${esc(p.name)}`).join("<br>")}</div>`
-      : `<div class="rf-inj-box ok">✅ Walang nakalista sa injury report.</div>`;
-    const picked = new Set((modelPicks[openGame] || []).filter(x => !x.void).map(x => nameKey(x.name)));
-    rows.sort((a, b) => (b.av?.season.MIN ?? -1) - (a.av?.season.MIN ?? -1));
-    return injBox + `<div class="rf-pls">` + rows.map(p => {
-      const lines = savedLines(p.name);
-      const line = (label, s) => `${label}: <em>${fmt(s.PTS)} PTS • ${fmt(s.REB)} REB • ${fmt(s.AST)} AST • ${fmt(s.TPM)} 3PM</em> • ${fmt(s.MIN)} min`;
-      return `<div class="rf-pl${isOut(p.name) ? " out" : ""}" data-pn="${esc(p.name)}">${face(p.id)}<div class="rf-info">
-        <b>${esc(p.name)}</b>${p.pos ? `${esc(p.pos)} ` : ""}${picked.has(nameKey(p.name)) ? `<span class="rf-tag pick">⭐ PICK</span>` : ""}${injTag(p.name)}<br>
-        ${p.av ? `${line(`Season (${p.av.gp} laro)`, p.av.season)}<br>${line(`Huling ${Math.min(5, p.av.gp)}`, p.av.last5)}` : "Wala pang laro ngayong season"}
-        ${lines ? `<br>FanDuel/Book: <em>${lines}</em>` : ""}
-      </div></div>`;
-    }).join("") + `</div>`;
+    return statsTable(rows);
   }
 
   function renderPreGame(g) {
@@ -992,7 +1000,7 @@
       <div class="rf-side">
         <img class="rf-hlogo" src="${teamLogo(awayTri)}" onerror="this.style.visibility='hidden'">
         <div>
-          <div class="rf-hscore${awayScore >= homeScore ? " lead" : ""}">${isPre ? "-" : awayScore}</div>
+          <div class="rf-hscore${awayScore >= homeScore ? " lead" : ""}">${isPre ? `${g.awayTeam.wins ?? 0}-${g.awayTeam.losses ?? 0}` : awayScore}</div>
           <div class="rf-hname">${esc(teamName(awayTri))}</div>
         </div>
       </div>
@@ -1002,7 +1010,7 @@
       </div>
       <div class="rf-side home">
         <div>
-          <div class="rf-hscore${homeScore >= awayScore ? " lead" : ""}">${isPre ? "-" : homeScore}</div>
+          <div class="rf-hscore${homeScore >= awayScore ? " lead" : ""}">${isPre ? `${g.homeTeam.wins ?? 0}-${g.homeTeam.losses ?? 0}` : homeScore}</div>
           <div class="rf-hname">${esc(teamName(homeTri))}</div>
         </div>
         <img class="rf-hlogo" src="${teamLogo(homeTri)}" onerror="this.style.visibility='hidden'">
@@ -1071,6 +1079,7 @@
       return true;
     });
 
+    const picksNow = myPicks();
     list.innerHTML = rows.map(r => {
       if (r.isDivider) return `<div class="rf-divider">${esc(r.text)}</div>`;
       const c = clockRaw(r.a.clock);
@@ -1092,7 +1101,7 @@
             <img src="${teamLogo(homeTri)}" onerror="this.style.display='none'">
             <span class="rf-clock${clutch ? " clutch" : ""}">${periodLbl(r.a.period)} ${c.text}</span>
           </div>
-          <div class="rf-title">${esc(r.title)}${myPicks().filter(x => x.id === String(r.a.personId)).filter((x, i, l) => l.findIndex(y => y.side === x.side && y.line === x.line && y.stat === x.stat) === i).map(x => `<span class="rf-tag pick" style="margin-left:6px">⭐ ${esc(x.side)} ${x.line} ${esc(x.statLabel || x.stat)}</span>`).join("")}</div>
+          <div class="rf-title">${esc(r.title)}${picksNow.filter(x => x.id === String(r.a.personId)).filter((x, i, l) => l.findIndex(y => y.side === x.side && y.line === x.line && y.stat === x.stat) === i).map(x => `<span class="rf-tag pick" style="margin-left:6px">⭐ ${esc(x.side)} ${x.line} ${esc(x.statLabel || x.stat)}</span>`).join("")}</div>
           <div class="rf-sub">${esc(r.sub)}</div>
           ${r.sub2 ? `<div class="rf-sub">${esc(r.sub2)}</div>` : ""}
           ${r.details.map(d => `<div class="rf-streak">${esc(d)}</div>`).join("")}

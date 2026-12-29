@@ -2,12 +2,54 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Picks Viewer</title>
-  <style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#a1a1aa;font-family:sans-serif}#boot{padding:40px;text-align:center}</style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>NBA Props Lab</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+    html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:#000;color:#a1a1aa;font-family:-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+    input,select{-webkit-user-select:auto;user-select:auto}
+
+    /* Full screen na parang app, kahit naka-landscape o tablet */
+    html body #feedBox{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:#000;backdrop-filter:none}
+    html body #feedCard{width:100%;min-width:0;max-width:none;height:100%;border:0;border-radius:0;box-shadow:none}
+    html body .rf-tab,html body .rf-chip{min-height:42px}
+    @media (max-width:700px){html body #feedPicks{max-height:26vh}}
+
+    #boot{position:fixed;inset:0;z-index:20000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}
+    #boot .logo{font-size:64px}
+    #boot h1{color:#fff;font-size:24px}
+    #boot .spin{width:36px;height:36px;border-radius:50%;border:4px solid #27272a;border-top-color:#10b981;animation:spin .9s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    #bootMsg{font-size:14px;font-weight:600}
+    #bootErr{font-size:12px;color:#f87171;white-space:pre-line;line-height:1.7}
+    #bootRetry{display:none;background:#10b981;color:#022c22;border:0;border-radius:12px;padding:14px 34px;font-weight:900;font-size:15px}
+    #boot.failed .spin{display:none}
+    #boot.failed #bootRetry{display:block}
+    #netbar{display:none;position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:12000;background:#713f12;color:#fde68a;border-radius:10px;padding:10px;font-size:12px;font-weight:800;text-align:center;pointer-events:none}
+  </style>
 </head>
 <body>
-  <div id="boot">Loading...</div>
+  <div id="boot">
+    <div class="logo">🏀</div>
+    <h1>NBA Props Lab</h1>
+    <div class="spin"></div>
+    <div id="bootMsg">Binubuksan...</div>
+    <div id="bootErr"></div>
+    <button id="bootRetry">Subukan ulit</button>
+  </div>
+  <div id="netbar"></div>
+  <script>
+    // Kapag may sirang file, ipakita ang error sa halip na itim na screen
+    window.addEventListener("error", e => {
+      const boot = document.getElementById("boot");
+      if (!boot || !e.message) return;
+      boot.classList.add("failed");
+      document.getElementById("bootMsg").textContent = "May error sa app. I-screenshot ito at ipadala sa gumawa.";
+      document.getElementById("bootErr").textContent = e.message + "\n" + (e.filename || "").split("/").pop() + ":" + e.lineno;
+      document.getElementById("bootRetry").onclick = () => location.reload();
+    });
+  </script>
   <script src="config.js"></script>
   <script src="feed.js"></script>
   <script src="viewer.js"></script>

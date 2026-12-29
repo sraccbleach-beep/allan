@@ -1347,4 +1347,3 @@
   $("feedBtn").style.display = "none";
   $("feedPlayer").onchange = e => { filter = e.target.value; $("feedList").scrollTop = 0; render(); };
 })();
-```[cite: 5]

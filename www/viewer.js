@@ -4,23 +4,35 @@ const rosterIdCache = {}, seasonLogsCache = {};
 let modelPicks = {};
 const myLocks = {}, bookLines = {}, autoLines = {}, bookOdds = {}, autoOdds = {};
 
-// Walang server sa phone, kaya diretso sa source ang kuha.
-if (window.Capacitor?.isNativePlatform?.()) {
-  const cdn = "https://cdn.nba.com/static/json/";
-  const web = window.fetch.bind(window);
-  window.fetch = (url, opts) => {
-    if (!String(url).startsWith("/api/")) return web(url, opts);
-    const u = new URL(url, "http://x"), id = u.searchParams.get("gameId");
-    const target = {
+// Lahat ng kuha ay may time limit, para hindi ma-stuck sa "loading" habambuhay.
+// (Hindi sinusunod ng CapacitorHttp ang AbortSignal, kaya sariling timer ito.)
+const NATIVE = !!window.Capacitor?.isNativePlatform?.();
+const webFetch = window.fetch.bind(window);
+const UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
+
+window.fetch = (url, opts = {}) => {
+  let target = String(url), headers = opts.headers;
+  if (NATIVE && target.startsWith("/api/")) {
+    // Walang server sa phone, kaya diretso sa source ang kuha.
+    const cdn = "https://cdn.nba.com/static/json/";
+    const u = new URL(target, "http://x"), id = u.searchParams.get("gameId");
+    target = {
       "/api/scoreboard": cdn + "liveData/scoreboard/todaysScoreboard_00.json",
       "/api/schedule": cdn + "staticData/scheduleLeagueV2.json",
       "/api/boxscore": cdn + `liveData/boxscore/boxscore_${id}.json`,
       "/api/playbyplay": cdn + `liveData/playbyplay/playbyplay_${id}.json`,
       "/api/injuries": "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
     }[u.pathname];
-    return web(target, { ...opts, headers: { Origin: "https://nba.com", Referer: "https://nba.com" } });
-  };
-}
+    if (!target) return Promise.resolve(new Response("{}", { status: 404 }));
+    headers = target.startsWith(cdn)
+      ? { "User-Agent": UA, Origin: "https://www.nba.com", Referer: "https://www.nba.com/" }
+      : { "User-Agent": UA };
+  }
+  const ms = target.includes("scheduleLeague") || target === "/api/schedule" ? 45000 : 15000;
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms); });
+  return Promise.race([webFetch(target, { ...opts, headers }), limit]).finally(() => clearTimeout(timer));
+};
 
 function nameKey(n) {
   return String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -221,48 +233,159 @@ async function fetchInjuries(forceRefresh = false) {
   }
 }
 
+// ---------- App: cache, loading screen, at pag-refresh ----------
+const SLATE_KEY = "nbaViewerSlate", PICKS_KEY = "nbaViewerPicks";
+const readCache = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
+const writeCache = (key, data) => { try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch (e) {} };
+const errors = {}; // huling problema bawat source, ipinapakita sa screen
+const why = e => e?.message === "timeout" ? "sobrang bagal (timeout)" : (e?.message || "walang koneksyon");
+
+async function getJson(url, opts) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function usePicks(games) {
+  modelPicks = games || {};
+  Object.entries(modelPicks).forEach(([id, list]) => { myLocks[id] = list.some(x => x.locked); });
+}
+
 async function loadPicks() {
   try {
     const url = window.PICKS_URL || "picks.json";
-    const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`, { cache: "no-store" });
-    if (res.ok) {
-      modelPicks = (await res.json()).games || {};
-      Object.entries(modelPicks).forEach(([id, list]) => { myLocks[id] = list.some(x => x.locked); });
-    }
-  } catch (e) {}
+    const data = await getJson(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`, { cache: "no-store" });
+    usePicks(data.games);
+    writeCache(PICKS_KEY, modelPicks);
+    delete errors.Picks;
+  } catch (e) { errors.Picks = why(e); }
 }
 
-let schedule = null, scheduleAt = 0;
-async function loadSlate() {
+let schedule = null, scheduleAt = 0, scheduleBusy = null, live = [];
+
+function buildSlate() {
+  const liveMap = Object.fromEntries(live.map(g => [g.gameId, g]));
+  const all = (schedule?.leagueSchedule?.gameDates || []).flatMap(d => d.games || []);
+  const known = new Set(all.map(g => g.gameId));
+  let near = all.filter(g => {
+    const diff = Date.parse(g.gameDateTimeUTC) - Date.now();
+    return liveMap[g.gameId] || (diff < 48 * 3600000 && (diff > -36 * 3600000 || (modelPicks[g.gameId] && diff > -7 * 86400000)));
+  });
+  // Walang laro ngayon (hal. All-Star break): ipakita ang mga susunod
+  if (!near.length && !live.length) {
+    const next = all.filter(g => Date.parse(g.gameDateTimeUTC) > Date.now())
+      .sort((x, y) => Date.parse(x.gameDateTimeUTC) - Date.parse(y.gameDateTimeUTC));
+    near = next.length ? next.slice(0, 10) : all.slice(-10);
+  }
+  const games = near.map(g => ({ ...g, ...liveMap[g.gameId] }))
+    .concat(live.filter(g => !known.has(g.gameId)))
+    .map(g => ({ ...g, gameDateTimeUTC: g.gameDateTimeUTC || g.gameTimeUTC }));
+  if (!games.length) return;
+  window.allSlateCache = games;
+  writeCache(SLATE_KEY, games);
+}
+
+function loadSchedule() {
+  if (schedule && Date.now() - scheduleAt < 3600000) return Promise.resolve();
+  return scheduleBusy || (scheduleBusy = getJson("/api/schedule")
+    .then(data => { schedule = data; scheduleAt = Date.now(); delete errors.Schedule; buildSlate(); })
+    .catch(e => { errors.Schedule = why(e); })
+    .finally(() => { scheduleBusy = null; }));
+}
+
+async function loadScoreboard() {
   try {
-    if (!schedule || Date.now() - scheduleAt > 3600000) {
-      const r = await fetch("/api/schedule");
-      if (r.ok) { schedule = await r.json(); scheduleAt = Date.now(); }
-    }
-    const sb = await fetch("/api/scoreboard");
-    const live = sb.ok ? (await sb.json()).scoreboard?.games || [] : [];
-    const liveMap = Object.fromEntries(live.map(g => [g.gameId, g]));
-    const near = (schedule?.leagueSchedule?.gameDates || []).flatMap(d => d.games || []).filter(g => {
-      const diff = Date.parse(g.gameDateTimeUTC) - Date.now();
-      return diff < 48 * 3600000 && (diff > -36 * 3600000 || (modelPicks[g.gameId] && diff > -7 * 86400000));
-    }).map(g => ({ ...g, ...liveMap[g.gameId] }));
-    window.allSlateCache = near.length ? near : live;
-  } catch (e) {}
+    live = (await getJson("/api/scoreboard")).scoreboard?.games || [];
+    delete errors.Scoreboard;
+    // Kung wala pa ang schedule, huwag burahin ang naka-cache na listahan
+    if (schedule || !(window.allSlateCache || []).length) buildSlate();
+  } catch (e) { errors.Scoreboard = why(e); }
+  showNet();
+}
+
+const loadSlate = () => Promise.all([loadSchedule(), loadScoreboard()]);
+
+// Maliit na babala kapag luma na ang nakikita dahil walang koneksyon
+let lastGood = 0;
+function showNet() {
+  if (!errors.Scoreboard) lastGood = Date.now();
+  const el = document.getElementById("netbar");
+  el.textContent = `📡 Walang koneksyon sa NBA (${errors.Scoreboard}). Sinusubukan ulit...`;
+  el.style.display = errors.Scoreboard && opened && Date.now() - lastGood > 30000 ? "block" : "none";
+}
+
+// ---------- Loading screen ----------
+let opened = false, starting = false;
+function status(text, failed) {
+  const box = document.getElementById("boot");
+  if (!box) return;
+  box.classList.toggle("failed", !!failed);
+  document.getElementById("bootMsg").textContent = text;
+  document.getElementById("bootErr").textContent = failed
+    ? Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
+}
+
+function openApp() {
+  const slate = window.allSlateCache || [];
+  if (!slate.length) return false;
+  if (opened && slate.some(g => g.gameId === window.feedGameId)) return true;
+  const withPicks = slate.filter(g => (modelPicks[g.gameId] || []).length);
+  const first = withPicks.find(g => g.gameStatus === 2) || slate.find(g => g.gameStatus === 2)
+    || withPicks.find(g => g.gameStatus === 1) || slate.find(g => g.gameStatus === 1) || withPicks[0] || slate[0];
+  selectedGameId = first.gameId;
+  document.getElementById("boot")?.remove();
+  document.getElementById("feedBtn").onclick();
+  opened = true;
+  return true;
 }
 
 async function startViewer() {
-  await Promise.all([loadPicks(), loadSlate()]);
-  const slate = window.allSlateCache || [];
-  const withPicks = slate.filter(g => (modelPicks[g.gameId] || []).length);
-  const first = withPicks.find(g => g.gameStatus === 2) || withPicks.find(g => g.gameStatus === 1)
-    || slate.find(g => g.gameStatus === 2) || withPicks[0] || slate[0];
-  if (!first) { document.getElementById("boot").textContent = "Walang makuhang laro. Sinusubukan ulit..."; return setTimeout(startViewer, 10000); }
-  selectedGameId = first.gameId;
-  document.getElementById("boot").remove();
-  document.getElementById("feedBtn").onclick();
-  fetchInjuries();
-  setInterval(loadSlate, 15000);
-  setInterval(loadPicks, 60000);
-  setInterval(fetchInjuries, 300000);
+  if (starting) return;
+  starting = true;
+  status("Kinukuha ang mga laro...");
+  const slow = setTimeout(() => status("Mabagal ang internet, sandali lang..."), 8000);
+  const picks = loadPicks();
+  // Buksan agad pagdating ng unang laro, huwag nang hintayin ang mabigat na schedule
+  const early = loadScoreboard().then(() => picks).then(openApp);
+  await Promise.all([early, loadSchedule(), picks]);
+  clearTimeout(slow);
+  starting = false;
+  if (!openApp()) {
+    const cached = readCache(SLATE_KEY);
+    if (cached?.data?.length) { window.allSlateCache = cached.data; openApp(); showNet(); }
+    else {
+      status("Hindi makakonekta sa NBA. Tingnan ang internet mo.", true);
+      setTimeout(() => { if (!opened) startViewer(); }, 15000);
+    }
+  }
 }
-startViewer();
+
+function refresh() { loadSlate().then(() => { if (opened) openApp(); }); loadPicks(); fetchInjuries(); }
+
+function initApp() {
+  document.getElementById("bootRetry").onclick = () => startViewer();
+  // Ipakita agad ang huling data habang kumukuha ng bago
+  usePicks(readCache(PICKS_KEY)?.data);
+  const cached = readCache(SLATE_KEY);
+  if (cached?.data?.length && Date.now() - cached.at < 12 * 3600000) {
+    window.allSlateCache = cached.data;
+    lastGood = cached.at;
+    openApp();
+  }
+  startViewer();
+  fetchInjuries();
+  setInterval(() => { if (!document.hidden) loadSlate().then(() => { if (opened) openApp(); }); }, 15000);
+  setInterval(() => { if (!document.hidden) loadPicks(); }, 60000);
+  setInterval(() => { if (!document.hidden) fetchInjuries(); }, 300000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+
+  // Back button ng Android: isara muna ang nakabukas na card bago lumabas
+  const App = window.Capacitor?.Plugins?.App;
+  App?.addListener?.("backButton", () => {
+    const shown = id => document.getElementById(id).style.display === "flex";
+    if (shown("plBox")) document.getElementById("plBox").click();
+    else if (shown("betModal")) document.getElementById("betCancel").click();
+    else App.exitApp();
+  });
+}
+initApp();

@@ -235,6 +235,24 @@
   #qBox table{width:100%;margin-top:14px;border-collapse:collapse;font-size:13px;text-align:center}#qBox td,#qBox th{padding:7px 2px;border-bottom:1px solid #27272a}
   .q-ast{display:flex;justify-content:space-between;padding:7px 0}.q-ast b{color:#f5c518}.q-ast small{color:#71717a}
   `;
+  css.textContent += `
+  .rf-picks{grid-template-columns:1fr!important;padding:6px 12px 10px!important}
+  .rf-pick{border-radius:14px!important;padding:10px 12px!important;font-size:14px!important}
+  .rf-pick>div:first-child{align-items:center}.rf-pick>div:first-child span{display:flex;align-items:center;gap:8px}
+  .pk-face{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#27272a}
+  #betForm{max-height:90vh;overflow-y:auto}
+  #betForm label{font-size:11px;color:#a1a1aa;font-weight:800;text-transform:uppercase}
+  .bet-chips{display:flex;flex-wrap:wrap;gap:6px}#betPlayerChips{max-height:120px;overflow-y:auto}
+  #betForm .bet-chips button{flex:none;width:auto;background:#18181b;color:#d4d4d8;border:1px solid #3f3f46;border-radius:999px;padding:8px 13px;font-size:13px;font-weight:700}
+  #betForm .bet-chips button.on{background:#f5c518;border-color:#f5c518;color:#000}
+  #betMinus,#betPlus{flex:none!important;width:52px!important;background:#27272a!important;color:#fff!important;font-size:22px}
+  #betLine{text-align:center;min-width:0;flex:1}
+  #betForm .row{flex-wrap:wrap}#betForm .row label,#betSideChips{width:100%}
+  `;
+  css.textContent += `
+  #feedCard.compact #feedScores{display:none}
+  html body #feedPicks{flex:1;min-height:0;max-height:none}
+  `;
   document.head.appendChild(css);
 
   document.body.insertAdjacentHTML("beforeend", `
@@ -264,10 +282,10 @@
       </select>
       <div class="row">
         <select id="betSide"><option value="OVER">OVER</option><option value="UNDER">UNDER</option></select>
-        <input id="betLine" type="number" inputmode="decimal" step="0.5" min="0.5" placeholder="Line (hal. 1.5)">
+        <input id="betLine" type="number" inputmode="decimal" step="0.5" min="0.5" placeholder="Line">
       </div>
       <div id="betMsg"></div>
-      <div class="row"><button type="button" id="betCancel">Isara</button><button type="submit">I-track</button></div>
+      <div class="row"><button type="button" id="betCancel">Close</button><button type="submit">Track bet</button></div>
     </form></div>`);
 
   const $ = id => document.getElementById(id);
@@ -575,13 +593,14 @@
         ${keys.slice(0, 7).map(k => `<tr><th>${k}</th>${periods.map(p => `<td>${q[p][k]}</td>`).join("")}<td>${total(k)}</td></tr>`).join("")}
         <tr><th>FG</th>${periods.map(p => `<td>${q[p].FGM}/${q[p].FGA}</td>`).join("")}<td>${total("FGM")}/${total("FGA")}</td></tr></table>
       ${Object.keys(fed).length ? `<h3>Assist breakdown</h3>` + Object.entries(fed).sort((a, b) => b[1].n - a[1].n).map(([p, f]) => `<div class="q-ast"><span>${esc(nameOf(p))} <small>${f.pts} pts</small></span><b>${f.n} ast</b></div>`).join("") : ""}
-      <button data-x="season">Season stats & line</button> <button data-x="hurt">${hurt ? "Remove injured mark" : "Mark as injured"}</button>`;
+      <button data-x="bet">➕ Add to bet</button> <button data-x="season">Season stats & line</button> <button data-x="hurt">${hurt ? "Remove injured mark" : "Mark as injured"}</button>`;
     box.style.display = "block";
     box.onclick = e => {
       const x = e.target.dataset.x;
       if (!x) return;
       box.style.display = "none";
       if (x === "season") openPlayer(me.name);
+      if (x === "bet") { openBetForm(); $("betPlayer").value = me.name; chips(); }
       if (x === "hurt") {
         marks[`${openGame}|${pid}`] = !hurt;
         try { localStorage.setItem("nbaPropsHurtMarks", JSON.stringify(marks)); } catch (err) {}
@@ -821,8 +840,10 @@
   const parlayOf = x => x.parlay || "Parlay 1"; // lumang taya na walang pangalan
   function picksHtml() {
     const all = myPicks();
+    const everyone = [boxGame?.awayTeam, boxGame?.homeTeam].flatMap(t => t?.players || []);
+    const faceOf = n => { const p = everyone.find(y => nameKey(y.name) === nameKey(n)); return p ? `<img class="pk-face" alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${Number(p.personId)}.png">` : ""; };
     const card = x => `<div class="rf-pick ${x.state}" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
-<div><span>${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : x.state === "push dnp" ? "DNP (void) " : x.state === "push" ? "➖ PUSH " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
+<div><span>${faceOf(x.name)}${esc(x.name)}</span><span>${x.state === "hit" ? "✅ " : x.state === "miss" ? "❌ " : x.state === "push dnp" ? "DNP (void) " : x.state === "push" ? "➖ PUSH " : ""}${x.cur === null ? "-" : x.cur} / ${x.line}${x.own != null ? `<button class="rf-del" data-del="${x.own}" title="Alisin">✕</button>` : ""}</span></div>
 <small>${x.side} ${x.line} ${esc(x.statLabel || x.stat)}</small>
 <div class="rf-bar"><i style="width:${x.cur === null ? 0 : Math.min(100, x.cur / x.line * 100)}%"></i></div>
 </div>`;
@@ -843,11 +864,43 @@
     const used = (viewerBets[openGame] || []).map(parlayOf);
     const names = [...new Set([...used, "Points parlay", "3PM parlay", "Assorted"])];
     $("betParlay").innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") +
-      `<option value="__new">➕ Ibang pangalan…</option>`;
+      `<option value="__new">➕ New name</option>`;
     $("betParlay").value = selected || used[used.length - 1] || names[0];
     $("betParlayName").value = "";
     $("betParlayName").style.display = "none";
   }
+  function chips() {
+    ["betParlay", "betPlayer", "betStat", "betSide"].forEach(id => {
+      const sel = $(id);
+      let box = $(id + "Chips");
+      if (!box) {
+        const title = { betParlay: "Parlay", betPlayer: "Player", betStat: "Stat", betSide: "Pick" }[id];
+        sel.insertAdjacentHTML("beforebegin", `<label>${title}</label>` + (id === "betPlayer" ? `<input id="betFind" placeholder="🔍 Search player">` : ""));
+        sel.insertAdjacentHTML("afterend", `<div class="bet-chips" id="${id}Chips"></div>`);
+        sel.style.display = "none";
+        box = $(id + "Chips");
+        box.onclick = e => {
+          const b = e.target.closest("button");
+          if (!b) return;
+          sel.value = b.dataset.v;
+          if (sel.onchange) sel.onchange();
+          chips();
+        };
+        if (id === "betPlayer") $("betFind").oninput = chips;
+      }
+      const find = id === "betPlayer" ? nameKey($("betFind").value) : "";
+      box.innerHTML = [...sel.options].filter(o => o.value && (!find || nameKey(o.value).includes(find))).map(o =>
+        `<button type="button" data-v="${esc(o.value)}" class="${o.value === sel.value ? "on" : ""}">${esc(id === "betStat" ? (o.value === "TPM" ? "3PM" : STAT_LABELS[o.value] || o.value) : o.text)}</button>`).join("");
+    });
+    if (!$("betMinus")) {
+      $("betLine").insertAdjacentHTML("beforebegin", `<button type="button" id="betMinus">−</button>`);
+      $("betLine").insertAdjacentHTML("afterend", `<button type="button" id="betPlus">+</button>`);
+      const step = d => { const v = Number($("betLine").value); $("betLine").value = v ? Math.max(0.5, v + d) : 0.5; };
+      $("betMinus").onclick = () => step(-1);
+      $("betPlus").onclick = () => step(1);
+    }
+  }
+
   function openBetForm() {
     const g = currentGame();
     const names = new Set();
@@ -858,6 +911,8 @@
     $("betLine").value = "";
     fillParlays();
     $("betMsg").textContent = names.size ? "" : "No player list yet. Close and try again later.";
+    if ($("betFind")) $("betFind").value = "";
+    chips();
     $("betModal").style.display = "flex";
   }
 
@@ -965,26 +1020,16 @@
       const mins = Math.ceil((Date.parse(g.gameDateTimeUTC) - Date.now()) / 60000);
       const left = mins <= 0 ? "Starting soon" : mins >= 60 ? `${Math.floor(mins / 60)} hr ${mins % 60} min` : `${mins} min`;
       const day = new Date(g.gameDateTimeUTC).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "Asia/Manila" });
-      return `<div class="rf-pre"><span>STARTS IN</span><b>${left}</b><span>${day} • ${phTime(g.gameDateTimeUTC)} (PH time)</span></div>` + prePicksHtml(g);
+      return `<div class="rf-pre"><span>STARTS IN</span><b>${left}</b><span>${day} • ${phTime(g.gameDateTimeUTC)} (PH time)</span></div>` ;
     }
+    if (activeTab === "MYTHICAL") return prePicksHtml(g);
 
-    const tris = activeTab === "MYTHICAL" ? preTeams(g) : [preTeams(g)[activeTab === "AWAY" ? 0 : 1]];
+    const tris = [preTeams(g)[activeTab === "AWAY" ? 0 : 1]];
     const states = tris.map(t => preCache[t]);
     if (states.some(s => !s || s.loading)) return `<div class="rf-empty">Loading roster and season stats...</div>`;
     if (states.some(s => !s.players)) return `<div class="rf-empty">⚠️ Could not load the roster. Will retry shortly.</div>`;
     const rows = states.flatMap(s => s.players).map(p => ({ ...p, av: averages(p.logs) }));
     const fmt = v => v.toFixed(1);
-
-    if (activeTab === "MYTHICAL") {
-      const score = p => p.av.season.PTS + p.av.season.REB * 1.2 + p.av.season.AST * 1.5;
-      const top = rows.filter(p => p.av && !isOut(p.name)).sort((a, b) => score(b) - score(a)).slice(0, 5);
-      if (!top.length) return `<div class="rf-empty">No season stats yet.</div>`;
-      return `<div class="rf-picks-title">👀 TOP 5 TO WATCH (season average, OUT excluded)</div><div class="rf-pls">` +
-        top.map((p, i) => `<div class="rf-pl" data-pn="${esc(p.name)}">${face(p.id)}<div class="rf-info">
-          <b>#${i + 1} ${esc(p.name)}</b>${injTag(p.name)}<br>
-          ${esc(p.tri)}${p.pos ? ` • ${esc(p.pos)}` : ""} • <em>${fmt(p.av.season.PTS)} PTS • ${fmt(p.av.season.REB)} REB • ${fmt(p.av.season.AST)} AST</em>
-        </div></div>`).join("") + `</div>`;
-    }
 
     return statsTable(rows);
   }
@@ -1084,7 +1129,7 @@
 
     $("feedTabs").innerHTML = `
       <button class="rf-tab${activeTab === "FEED" ? " active" : ""}" data-tab="FEED">Feed ▾</button>
-      <button class="rf-tab${activeTab === "MYTHICAL" ? " active" : ""}" data-tab="MYTHICAL">Mythical 5</button>
+      <button class="rf-tab${activeTab === "MYTHICAL" ? " active" : ""}" data-tab="MYTHICAL">Picks</button>
       <button class="rf-tab${activeTab === "AWAY" ? " active" : ""}" data-tab="AWAY">${esc(awayTri || "Away")}</button>
       <button class="rf-tab${activeTab === "HOME" ? " active" : ""}" data-tab="HOME">${esc(homeTri || "Home")}</button>`;
     $("feedTabs").querySelectorAll(".rf-tab").forEach(b => {
@@ -1103,13 +1148,16 @@
     const html = picksHtml();
     // sa pre-game, may sariling cards na ang picks, kaya taya lang ang nasa taas
     tracker.innerHTML = isPre && !(viewerBets[openGame] || []).length ? "" : html;
-    tracker.style.display = tracker.innerHTML ? "" : "none";
+    const onPicks = activeTab === "MYTHICAL";
+    tracker.style.display = onPicks && tracker.innerHTML ? "" : "none";
+    $("feedList").style.display = onPicks && !isPre && tracker.innerHTML ? "none" : "";
+    if (onPicks) $("feedCard").classList.remove("compact");
     tracker.scrollTop = keepPicks;
 
     if (isPre) { renderPreGame(g); return; }
 
     if (activeTab === "MYTHICAL") {
-      renderMythical5();
+      $("feedList").innerHTML = `<div class="rf-empty">No picks for this game.</div>`;
       return;
     }
     if (activeTab === "AWAY" || activeTab === "HOME") {
@@ -1231,6 +1279,7 @@
   $("feedBtn").onclick = () => {
     if (!selectedGameId) return;
     openGame = selectedGameId; resetView();
+    if (currentGame()?.gameStatus === 1) activeTab = "MYTHICAL";
     $("feedPlayer").innerHTML = "";
     $("feedList").innerHTML = `<div class="rf-empty">Loading...</div>`;
     $("feedBox").style.display = "flex";
@@ -1423,7 +1472,12 @@
   });
 
   // "My bet" nasa Mythical 5 lang
-  $("feedTabs").after($("feedBetBar"));
+  $("feedList").addEventListener("scroll", () => {
+    const l = $("feedList"), card = $("feedCard");
+    if (l.scrollTop > 80 && l.scrollHeight - l.clientHeight > 250) card.classList.add("compact");
+    else if (l.scrollTop < 10) card.classList.remove("compact");
+  });
+  $("feedTabs").after($("feedBetBar"), $("feedPicks"));
   $("feedClose").style.display = "none"; // viewer: ito lang ang screen
   $("feedBtn").style.display = "none";
   $("feedPlayer").onchange = e => { filter = e.target.value; $("feedList").scrollTop = 0; render(); };

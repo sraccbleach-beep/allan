@@ -32,7 +32,7 @@
   #feedBetBar{text-align:right!important;padding:4px 12px!important}
   #feedAddBet{width:auto!important;min-height:0!important;padding:6px 14px!important;font-size:12px!important;border-radius:8px!important}
   </style>`);
-  document.body.insertAdjacentHTML("beforeend", `<div id="home"><div id="homeDays"></div><h2>Games</h2><div id="homeList"></div><div id="homeRank"></div></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<div id="home"><div id="homeDays"></div><h2>Games</h2><p id="homeSum" style="color:#f5c518;font-weight:800;margin-bottom:8px"></p><div id="homeList"></div><div id="homeRank"></div></div>`);
   const day = g => new Date(g.gameDateTimeUTC).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
   const slug = a => ({ NOP: "no", UTA: "utah", GSW: "gs", NYK: "ny", SAS: "sa", WAS: "wsh" }[a] || String(a).toLowerCase());
   let chosen = "", last = "";
@@ -88,6 +88,30 @@
     ranking = false;
   }
 
+  // Buod ng picks sa napiling araw (tapos na laro lang)
+  const boxes = {};
+  async function summary() {
+    const done = games().filter(g => day(g) === chosen && g.gameStatus === 3 && modelPicks[g.gameId]);
+    await Promise.all(done.filter(g => !boxes[g.gameId]).map(async g => {
+      const r = await fetch(`/api/boxscore?gameId=${g.gameId}`).catch(() => null);
+      if (r?.ok) boxes[g.gameId] = (await r.json()).game;
+    }));
+    let hit = 0, total = 0;
+    done.forEach(g => {
+      const players = [boxes[g.gameId]?.awayTeam, boxes[g.gameId]?.homeTeam].flatMap(t => t?.players || []);
+      modelPicks[g.gameId].filter(x => !x.void).forEach(x => {
+        const p = players.find(y => nameKey(y.name) === nameKey(x.name));
+        if (!p || p.played !== "1") return;
+        const t = p.statistics, P = t.points, R = t.reboundsTotal, A = t.assists;
+        const cur = { PTS: P, REB: R, AST: A, TPM: t.threePointersMade, STL: t.steals, BLK: t.blocks, PRA: P + R + A, PR: P + R, PA: P + A, RA: R + A }[x.stat];
+        if (cur === undefined || cur === Number(x.line)) return;
+        total++;
+        if (x.side === "UNDER" ? cur < x.line : cur > x.line) hit++;
+      });
+    });
+    $("homeSum").textContent = total ? `🎯 Picks: ${hit}/${total} hit` : "";
+  }
+
   window.showHome = () => { $("home").style.display = ""; draw(); };
   $("home").onclick = e => {
     const d = e.target.closest("[data-day]"), g = e.target.closest("[data-gid]");
@@ -103,5 +127,5 @@
     if (side) $("feedTabs").querySelector(`[data-tab="${side.classList.contains("home") ? "HOME" : "AWAY"}"]`).click();
   });
   draw();
-  setInterval(() => { draw(); power(); }, 2000);
+  setInterval(() => { draw(); power(); summary(); }, 2000);
 })();

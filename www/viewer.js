@@ -27,6 +27,11 @@ window.fetch = (url, opts = {}) => {
     headers = target.startsWith(cdn)
       ? { "User-Agent": UA, Origin: "https://www.nba.com", Referer: "https://www.nba.com/" }
       : { "User-Agent": UA };
+    // Iwas sa naka-cache na lumang sagot (o lumang error) ng live data
+    if (target.includes("/liveData/")) {
+      target += `?t=${Date.now()}`;
+      headers["Cache-Control"] = "no-cache";
+    }
   }
   const ms = target.includes("scheduleLeague") || target === "/api/schedule" ? 45000 : 15000;
   let timer;
@@ -246,7 +251,7 @@ const SLATE_KEY = "nbaViewerSlate", PICKS_KEY = "nbaViewerPicks";
 const readCache = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
 const writeCache = (key, data) => { try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch (e) {} };
 const errors = {}; // huling problema bawat source, ipinapakita sa screen
-const why = e => e?.message === "timeout" ? "sobrang bagal (timeout)" : (e?.message || "walang koneksyon");
+const why = e => e?.message === "timeout" ? "too slow (timeout)" : (e?.message || "no connection");
 
 async function getJson(url, opts) {
   const res = await fetch(url, opts);
@@ -277,7 +282,7 @@ function buildSlate() {
   const known = new Set(all.map(g => g.gameId));
   let near = all.filter(g => {
     const diff = Date.parse(g.gameDateTimeUTC) - Date.now();
-    return liveMap[g.gameId] || (diff < 48 * 3600000 && (diff > -36 * 3600000 || (modelPicks[g.gameId] && diff > -7 * 86400000)));
+    return g.gameId === window.pinnedGame || liveMap[g.gameId] || (diff < 48 * 3600000 && (diff > -36 * 3600000 || (modelPicks[g.gameId] && diff > -7 * 86400000)));
   });
   // Walang laro ngayon (hal. All-Star break): ipakita ang mga susunod
   if (!near.length && !live.length) {
@@ -285,6 +290,7 @@ function buildSlate() {
       .sort((x, y) => Date.parse(x.gameDateTimeUTC) - Date.parse(y.gameDateTimeUTC));
     near = next.length ? next.slice(0, 10) : all.slice(-10);
   }
+  window.allGamesCache = all.map(g => ({ ...g, ...liveMap[g.gameId] })).map(g => ({ ...g, gameDateTimeUTC: g.gameDateTimeUTC || g.gameTimeUTC }));
   const games = near.map(g => ({ ...g, ...liveMap[g.gameId] }))
     .concat(live.filter(g => !known.has(g.gameId)))
     .map(g => ({ ...g, gameDateTimeUTC: g.gameDateTimeUTC || g.gameTimeUTC }));
@@ -313,12 +319,12 @@ async function loadScoreboard() {
 
 const loadSlate = () => Promise.all([loadSchedule(), loadScoreboard()]);
 
-// Maliit na babala kapag luma na ang nakikita dahil walang koneksyon
+// Maliit na babala kapag luma na ang nakikita dahil no connection
 let lastGood = 0;
 function showNet() {
   if (!errors.Scoreboard) lastGood = Date.now();
   const el = document.getElementById("netbar");
-  el.textContent = `📡 Walang koneksyon sa NBA (${errors.Scoreboard}). Sinusubukan ulit...`;
+  el.textContent = `📡 No connection to NBA (${errors.Scoreboard}). Retrying...`;
   el.style.display = errors.Scoreboard && opened && Date.now() - lastGood > 30000 ? "block" : "none";
 }
 
@@ -350,8 +356,8 @@ function openApp() {
 async function startViewer() {
   if (starting) return;
   starting = true;
-  status("Kinukuha ang mga laro...");
-  const slow = setTimeout(() => status("Mabagal ang internet, sandali lang..."), 8000);
+  status("Loading games...");
+  const slow = setTimeout(() => status("Slow internet, one moment..."), 8000);
   const picks = loadPicks();
   // Buksan agad pagdating ng unang laro, huwag nang hintayin ang mabigat na schedule
   const early = loadScoreboard().then(() => picks).then(openApp);
@@ -362,7 +368,7 @@ async function startViewer() {
     const cached = readCache(SLATE_KEY);
     if (cached?.data?.length) { window.allSlateCache = cached.data; openApp(); showNet(); }
     else {
-      status("Hindi makakonekta sa NBA. Tingnan ang internet mo.", true);
+      status("Cannot connect to NBA. Check your internet.", true);
       setTimeout(() => { if (!opened) startViewer(); }, 15000);
     }
   }

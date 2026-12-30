@@ -34,9 +34,9 @@
     <div class="logo">🏀</div>
     <h1>NBA Props Lab</h1>
     <div class="spin"></div>
-    <div id="bootMsg">Binubuksan...</div>
+    <div id="bootMsg">Opening...</div>
     <div id="bootErr"></div>
-    <button id="bootRetry">Subukan ulit</button>
+    <button id="bootRetry">Try again</button>
   </div>
   <div id="netbar"></div>
   <script>
@@ -45,7 +45,7 @@
       const boot = document.getElementById("boot");
       if (!boot || !e.message) return;
       boot.classList.add("failed");
-      document.getElementById("bootMsg").textContent = "May error sa app. I-screenshot ito at ipadala sa gumawa.";
+      document.getElementById("bootMsg").textContent = "App error. Screenshot this and send it to the developer.";
       document.getElementById("bootErr").textContent = e.message + "\n" + (e.filename || "").split("/").pop() + ":" + e.lineno;
       document.getElementById("bootRetry").onclick = () => location.reload();
     });

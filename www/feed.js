@@ -189,7 +189,7 @@
   .rf-tag{display:inline-block;font-size:10px;font-weight:900;border-radius:5px;padding:0 6px;margin-right:4px;background:#7f1d1d;color:#fecaca}
   .rf-tag.gtd{background:#713f12;color:#fde68a}.rf-tag.pick{background:#064e3b;color:#6ee7b7}
   #feedPicks .rf-picks-title{cursor:pointer;padding-bottom:8px}
-#feedPicks .rf-fold::after{content:"▾ itupi"}
+#feedPicks .rf-fold::after{content:"▾ hide"}
 #feedPicks .shut .rf-fold::after{content:"▸ ipakita"}
 #feedPicks .shut .rf-picks{display:none}
   .rf-slate::-webkit-scrollbar,.rf-bx-scroll::-webkit-scrollbar{display:none}
@@ -236,16 +236,16 @@
       </div>
       <div id="feedHero" class="rf-hero"></div>
       <div id="feedScores"></div>
-      <div id="feedBetBar"><button id="feedAddBet">➕ Taya ko</button></div>
+      <div id="feedBetBar"><button id="feedAddBet">➕ My bet</button></div>
       <div id="feedPicks"></div>
       <div id="feedTabs" class="rf-tabs"></div>
-      <div id="feedFilterBar" class="rf-filterbar"><select id="feedPlayer"></select><button id="feedMine" class="rf-chip">⭐ Picks lang</button><div id="feedQuarters"></div></div>
+      <div id="feedFilterBar" class="rf-filterbar"><select id="feedPlayer"></select><button id="feedMine" class="rf-chip">⭐ Picks only</button><div id="feedQuarters"></div></div>
       <div id="feedList"></div>
     </div></div>
     <div id="betModal"><form id="betForm">
-      <b>➕ I-track ang taya mo</b>
+      <b>➕ Track your bet</b>
       <select id="betParlay"></select>
-<input id="betParlayName" maxlength="30" placeholder="Pangalan ng bagong parlay" style="display:none">
+<input id="betParlayName" maxlength="30" placeholder="New parlay name" style="display:none">
 <select id="betPlayer"></select>
       <select id="betStat">
         <option value="PTS">Points (PTS)</option><option value="REB">Rebounds (REB)</option><option value="AST">Assists (AST)</option>
@@ -572,7 +572,7 @@
       const stat = (v, l, cls = "") => `<div class="rf-bx-stat"><span class="rf-bx-val${cls}">${v}</span><span class="rf-bx-lbl">${l}</span></div>`;
 
       return `<div class="rf-bx-row${live ? (p.oncourt === "1" ? " oncourt" : " bench") : ""}${hurt ? " hurt" : ""}" data-pid="${Number(p.personId)}">
-        <div class="rf-bx-ava" title="Pindutin para markahan o alisin ang injured">
+        <div class="rf-bx-ava" title="Tap to mark or unmark as injured">
           <img alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${Number(p.personId)}.png" onerror="this.style.visibility='hidden'">
         </div>
         <div class="rf-bx-right">
@@ -670,7 +670,7 @@
 
     const top5 = pool.sort((a, b) => b.score - a.score).slice(0, 5);
     if (!top5.length) {
-      list.innerHTML = `<div class="rf-empty">Wala pang sapat na stats para sa Mythical 5.</div>`;
+      list.innerHTML = `<div class="rf-empty">Not enough stats yet for the Mythical 5.</div>`;
       return;
     }
 
@@ -764,14 +764,14 @@
       if (!list.length) return "";
       const hits = list.filter(x => x.state === "hit").length, misses = list.filter(x => x.state === "miss").length;
       let score = hits || misses ? ` • ✅ ${hits} ❌ ${misses}` : "";
-      if (isParlay && misses) score += " • TALO NA";
-      else if (isParlay && hits && hits === list.filter(x => !x.state.startsWith("push")).length) score += " • PANALO";
+      if (isParlay && misses) score += " • LOST";
+      else if (isParlay && hits && hits === list.filter(x => !x.state.startsWith("push")).length) score += " • WON";
       const id = `${openGame}|${key}`;
       return `<div class="${folds[id] ? "shut" : ""}"><div class="rf-picks-title" data-fold="${esc(id)}">${title} (${list.length})${score} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div></div>`;
     };
     const own = all.filter(x => x.own != null);
     return [...new Set(own.map(parlayOf))].map(n => section(`own:${n}`, `💰 ${esc(n)}`, own.filter(x => parlayOf(x) === n), true)).join("") +
-      section("model", myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
+      section("model", myLocks[openGame] ? "🔒 LOCKED PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
   }
   function fillParlays(selected) {
     const used = (viewerBets[openGame] || []).map(parlayOf);
@@ -787,11 +787,11 @@
     const names = new Set();
     [boxGame?.awayTeam, boxGame?.homeTeam].forEach(t => (t?.players || []).forEach(p => names.add(p.name)));
     if (g) preTeams(g).forEach(t => (preCache[t]?.players || []).forEach(p => names.add(p.name)));
-    $("betPlayer").innerHTML = `<option value="">Pumili ng player</option>` +
+    $("betPlayer").innerHTML = `<option value="">Choose a player</option>` +
       [...names].sort().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
     $("betLine").value = "";
     fillParlays();
-    $("betMsg").textContent = names.size ? "" : "Wala pang listahan ng player. Isara at subukan ulit maya-maya.";
+    $("betMsg").textContent = names.size ? "" : "No player list yet. Close and try again later.";
     $("betModal").style.display = "flex";
   }
 
@@ -867,7 +867,7 @@
 
   function prePicksHtml(g) {
     const picks = (modelPicks[openGame] || []).filter(x => !x.void);
-    if (!picks.length) return `<div class="rf-empty">Wala pang recommended pick sa larong ito.</div>`;
+    if (!picks.length) return `<div class="rf-empty">No recommended picks for this game yet.</div>`;
     const all = preTeams(g).flatMap(t => preCache[t]?.players || []);
     const titles = { PTS: "Player Points", AST: "Player Assists", REB: "Player Rebounds", TPM: "Threes" };
     const card = x => {
@@ -881,7 +881,7 @@
         ${last.length ? `<div class="rf-dots">${[...last].reverse().map(v => `<i class="${passed(v) ? "ok" : ""}">${v}</i>`).join("")} ${last.filter(passed).length}/${last.length}</div>` : ""}
       </div>`;
     };
-    return `<div class="rf-picks-title">${myLocks[openGame] ? "🔒 NAKA-LOCK NA PICKS" : "🎯 RECOMMENDED PICKS"}</div>` +
+    return `<div class="rf-picks-title">${myLocks[openGame] ? "🔒 LOCKED PICKS" : "🎯 RECOMMENDED PICKS"}</div>` +
       [...new Set(picks.map(x => x.stat))].map(s => `<div class="rf-group"><h3>${esc(titles[s] || STAT_LABELS[s] || s)}</h3><div class="rf-boxes">${picks.filter(x => x.stat === s).map(card).join("")}</div></div>`).join("");
   }
 
@@ -897,23 +897,23 @@
   function preHtml(g) {
     if (activeTab === "FEED") {
       const mins = Math.ceil((Date.parse(g.gameDateTimeUTC) - Date.now()) / 60000);
-      const left = mins <= 0 ? "Magsisimula na" : mins >= 60 ? `${Math.floor(mins / 60)} oras ${mins % 60} min` : `${mins} min`;
+      const left = mins <= 0 ? "Starting soon" : mins >= 60 ? `${Math.floor(mins / 60)} hr ${mins % 60} min` : `${mins} min`;
       const day = new Date(g.gameDateTimeUTC).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "Asia/Manila" });
-      return `<div class="rf-pre"><span>MAGSISIMULA SA</span><b>${left}</b><span>${day} • ${phTime(g.gameDateTimeUTC)} (oras sa Pinas)</span></div>` + prePicksHtml(g);
+      return `<div class="rf-pre"><span>STARTS IN</span><b>${left}</b><span>${day} • ${phTime(g.gameDateTimeUTC)} (PH time)</span></div>` + prePicksHtml(g);
     }
 
     const tris = activeTab === "MYTHICAL" ? preTeams(g) : [preTeams(g)[activeTab === "AWAY" ? 0 : 1]];
     const states = tris.map(t => preCache[t]);
-    if (states.some(s => !s || s.loading)) return `<div class="rf-empty">Kinukuha ang roster at season stats...</div>`;
-    if (states.some(s => !s.players)) return `<div class="rf-empty">⚠️ Hindi makuha ang roster. Susubukan ulit maya-maya.</div>`;
+    if (states.some(s => !s || s.loading)) return `<div class="rf-empty">Loading roster and season stats...</div>`;
+    if (states.some(s => !s.players)) return `<div class="rf-empty">⚠️ Could not load the roster. Will retry shortly.</div>`;
     const rows = states.flatMap(s => s.players).map(p => ({ ...p, av: averages(p.logs) }));
     const fmt = v => v.toFixed(1);
 
     if (activeTab === "MYTHICAL") {
       const score = p => p.av.season.PTS + p.av.season.REB * 1.2 + p.av.season.AST * 1.5;
       const top = rows.filter(p => p.av && !isOut(p.name)).sort((a, b) => score(b) - score(a)).slice(0, 5);
-      if (!top.length) return `<div class="rf-empty">Wala pang season stats.</div>`;
-      return `<div class="rf-picks-title">👀 TOP 5 NA BABANTAYAN (season average, hindi kasama ang OUT)</div><div class="rf-pls">` +
+      if (!top.length) return `<div class="rf-empty">No season stats yet.</div>`;
+      return `<div class="rf-picks-title">👀 TOP 5 TO WATCH (season average, OUT excluded)</div><div class="rf-pls">` +
         top.map((p, i) => `<div class="rf-pl" data-pn="${esc(p.name)}">${face(p.id)}<div class="rf-info">
           <b>#${i + 1} ${esc(p.name)}</b>${injTag(p.name)}<br>
           ${esc(p.tri)}${p.pos ? ` • ${esc(p.pos)}` : ""} • <em>${fmt(p.av.season.PTS)} PTS • ${fmt(p.av.season.REB)} REB • ${fmt(p.av.season.AST)} AST</em>
@@ -1064,7 +1064,7 @@
     });
     const sel = $("feedPlayer");
     if (sel.options.length !== players.size + 1) {
-      sel.innerHTML = `<option value="ALL">Lahat ng player</option>` +
+      sel.innerHTML = `<option value="ALL">All players</option>` +
         [...players].sort((x, y) => x[1].localeCompare(y[1])).map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join("");
       sel.value = filter;
     }
@@ -1107,7 +1107,7 @@
           ${r.details.map(d => `<div class="rf-streak">${esc(d)}</div>`).join("")}
         </div>
       </div>`;
-    }).join("") || `<div class="rf-empty">Wala pang plays para sa filter na ito.</div>`;
+    }).join("") || `<div class="rf-empty">No plays for this filter yet.</div>`;
 
     if (keep > 0) list.scrollTop = keep + list.scrollHeight - before;
   }
@@ -1141,22 +1141,25 @@
         if (pbpRes && pbpRes.ok) {
           const pbp = await pbpRes.json();
           actions = pbp.game?.actions || [];
-          stamp(`Huling kuha: ${new Date().toLocaleTimeString("en-US")}`);
+          stamp(`Last updated: ${new Date().toLocaleTimeString("en-US")}`);
         }
         if (bxRes && bxRes.ok) {
           const bx = await bxRes.json();
           boxGame = bx.game || null;
         }
-        if (!pbpRes || !pbpRes.ok) stamp("⚠️ Hindi makakuha ng bagong plays, sinusubukan ulit...");
+        if (!pbpRes || !pbpRes.ok) stamp(`⚠️ Could not get new plays (${pbpRes ? "error " + pbpRes.status : "no response"}), retrying...`);
         render();
       }
     } catch (e) {
       if (id === openGame && !actions.length && !boxGame) {
-        $("feedList").innerHTML = `<div class="rf-empty">Walang data. Baka hindi pa nagsisimula ang laro.</div>`;
+        $("feedList").innerHTML = `<div class="rf-empty">No data. The game may not have started.</div>`;
       }
     }
     busy = false;
   }
+
+  // Pagbalik sa app, kumuha agad ng bago
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 
   $("feedBtn").onclick = () => {
     if (!selectedGameId) return;
@@ -1195,8 +1198,8 @@
     e.preventDefault();
     const name = $("betPlayer").value, stat = $("betStat").value, line = Number($("betLine").value);
     const parlay = $("betParlay").value === "__new" ? $("betParlayName").value.trim() : $("betParlay").value;
-    if (!parlay) { $("betMsg").textContent = "Lagyan ng pangalan ang parlay."; return; }
-    if (!name || !(line > 0)) { $("betMsg").textContent = "Pumili ng player at ilagay ang line."; return; }
+    if (!parlay) { $("betMsg").textContent = "Name your parlay."; return; }
+    if (!name || !(line > 0)) { $("betMsg").textContent = "Choose a player and enter the line."; return; }
     (viewerBets[openGame] || (viewerBets[openGame] = [])).push({ parlay, name, stat, statLabel: STAT_LABELS[stat], line, side: $("betSide").value });
     saveBets();
     $("betModal").style.display = "none";
@@ -1257,7 +1260,7 @@
     const box = $("plCard");
     const close = `<button id="plClose">✕</button>`;
     if (pl.loading || !pl.logs) {
-      box.innerHTML = `<div class="pl-row" style="justify-content:space-between"><b>${esc(pl.name)}</b>${close}</div><div class="rf-empty">${pl.loading ? "Kinukuha ang stats..." : "Walang game log ngayong season, o hindi makakonekta."}</div>`;
+      box.innerHTML = `<div class="pl-row" style="justify-content:space-between"><b>${esc(pl.name)}</b>${close}</div><div class="rf-empty">${pl.loading ? "Loading stats..." : "No game log this season, or no connection."}</div>`;
       return;
     }
     const g = currentGame(), L = pl.logs, stat = pl.stat;
@@ -1294,11 +1297,11 @@
     if (isPick && pick.prob != null) {
       const edge = pick.odds ? pick.prob - 100 / pick.odds : null;
       const rank = pick.dvp?.rank;
-      const [text, c] = rank <= 9 ? [`⚠️ Mahigpit ang depensa (#${rank})`, "#f59e0b"]
-        : edge === null ? ["➖ Walang odds, tsansa lang ang basehan", "#94a3b8"]
-        : edge <= 0 ? ["❌ Walang value sa presyong ito", "#ef4444"]
+      const [text, c] = rank <= 9 ? [`⚠️ Tough defense (#${rank})`, "#f59e0b"]
+        : edge === null ? ["➖ No odds, based on probability only", "#94a3b8"]
+        : edge <= 0 ? ["❌ No value at this price", "#ef4444"]
         : pick.weak ? ["🟡 May value pero alanganin", "#f5c518"]
-        : ["✅ Palag ang line na ito", "#10b981"];
+        : ["✅ This line looks playable", "#10b981"];
       verdict = `<div class="pl-verdict" style="--c:${c}"><b>${text}</b><div class="pl-tiles">${tile("TSANSA", `${Math.round(pick.prob)}%`)}${tile("KAILANGAN", pick.odds ? `${Math.round(100 / pick.odds)}%` : "-")}${tile("EDGE", edge === null ? "-" : `${edge > 0 ? "+" : ""}${Math.round(edge)}%`)}${tile("PROJECTION", pick.proj != null ? Number(pick.proj).toFixed(1) : "-")}</div></div>`;
     }
 

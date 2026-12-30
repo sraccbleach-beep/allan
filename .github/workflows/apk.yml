@@ -22,7 +22,7 @@ jobs:
       - run: npx cap add android
       - name: Iisang signing key para hindi mabura ang data sa update
         env:
-          KEY: ${{ secrets.KEYSTORE_B64 }}
+          KEY: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
           test -n "$KEY" || { echo "Kulang ang secret na KEYSTORE_B64"; exit 1; }
           echo "$KEY" | base64 -d > android/app/my.keystore

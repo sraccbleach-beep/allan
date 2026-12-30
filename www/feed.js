@@ -275,6 +275,18 @@
   .pl-h2h{border:1px solid #27272a;border-radius:12px;padding:10px;background:#0a0a0a;margin:8px 0}
   .pl-h2h i{display:inline-block;font-style:normal;background:#7f1d1d;border-radius:6px;padding:4px 9px;margin:6px 4px 0 0;font-weight:900}.pl-h2h i.ok{background:#065f46}
   `;
+  css.textContent += `
+  #feedTabs{display:flex!important;flex-wrap:nowrap!important}
+  html body #feedTabs .rf-tab{flex:1 1 0!important;min-width:0!important;padding-left:0!important;padding-right:0!important;font-size:13px!important;white-space:nowrap}
+  #plCard .pl-hero{flex-shrink:0;min-height:120px}
+  .rf-game h3{font-size:14px;margin:20px 0 6px;color:#fff}.rf-game small{color:#71717a;font-size:11px}
+  .g-q{display:flex;text-align:center;font-size:11px;padding-top:14px}.g-q>div{flex:1}
+  .g-q span{display:flex;align-items:flex-end;justify-content:center;gap:4px;height:100px}
+  .g-q i{width:22px;background:#f5c518;border-radius:5px 5px 0 0;position:relative}.g-q i.h{background:#3b82f6}
+  .g-q i b{position:absolute;top:-14px;left:0;right:0;font-style:normal;color:#fff}
+  .g-s{margin:10px 0}.g-s p{display:flex;justify-content:space-between;font-size:14px}.g-s p span{font-size:11px;color:#a1a1aa}
+  .g-s>div{display:flex;gap:3px;height:7px;margin-top:4px}.g-s i{background:#f5c518;border-radius:4px}.g-s i.h{background:#3b82f6}
+  `;
   document.head.appendChild(css);
 
   document.body.insertAdjacentHTML("beforeend", `
@@ -647,8 +659,31 @@
     const table = quarterScoresHtml(), a = boxGame?.awayTeam, h = boxGame?.homeTeam;
     if (!table) return `<div class="rf-empty">The game has not started yet.</div>`;
     const rows = [["FG%", "fieldGoalsPercentage"], ["3PM", "threePointersMade"], ["FTM", "freeThrowsMade"], ["REB", "reboundsTotal"], ["AST", "assists"], ["STL", "steals"], ["BLK", "blocks"], ["TO", "turnovers"]];
-    const val = (t, k) => k.endsWith("Percentage") ? ((t.statistics?.[k] || 0) * 100).toFixed(1) : t.statistics?.[k] ?? 0;
-    return `<div class="rf-game">${table}<table><tr><th>${esc(a.teamTricode)}</th><th></th><th>${esc(h.teamTricode)}</th></tr>${rows.map(([n, k]) => `<tr><td>${val(a, k)}</td><th>${n}</th><td>${val(h, k)}</td></tr>`).join("")}</table></div>`;
+    const val = (t, k) => k.endsWith("Percentage") ? Number(((t.statistics?.[k] || 0) * 100).toFixed(1)) : Number(t.statistics?.[k]) || 0;
+    // Takbo ng laro: lamang sa bawat oras (taas = away, baba = home)
+    const secs = a => {
+      const m = /PT(\d+)M([\d.]+)S/.exec(a.clock || ""), p = a.period, len = p > 4 ? 300 : 720;
+      return (p > 4 ? 2880 + (p - 5) * 300 : (p - 1) * 720) + len - (m ? m[1] * 60 + Number(m[2]) : 0);
+    };
+    const pts = actions.filter(x => x.scoreAway !== undefined && x.period).map(x => [secs(x), x.scoreAway - x.scoreHome]);
+    let flow = "";
+    if (pts.length > 1) {
+      const end = Math.max(2880, pts[pts.length - 1][0]), big = Math.max(5, ...pts.map(p => Math.abs(p[1])));
+      const xy = pts.map(p => `${(p[0] / end * 320).toFixed(1)},${(60 - p[1] / big * 52).toFixed(1)}`).join(" ");
+      flow = `<h3>Game flow</h3><small>${esc(a.teamTricode)} lead ↑ • ${esc(h.teamTricode)} lead ↓ • biggest ${big}</small>
+        <svg viewBox="0 0 320 120" width="100%"><polygon points="0,60 ${xy} 320,60" fill="rgba(245,197,24,.25)"/><polyline points="${xy}" fill="none" stroke="#f5c518" stroke-width="1.5"/>
+        <path d="M0 60H320M80 0V120M160 0V120M240 0V120" stroke="#3f3f46" stroke-width=".7" fill="none"/></svg>`;
+    }
+    const max = Math.max(1, ...[a, h].flatMap(t => (t.periods || []).map(q => q.score)));
+    const bars = `<h3>Points per quarter</h3><div class="g-q">${(a.periods || []).slice(0, Math.max(4, boxGame.period || 4)).map((q, i) => {
+      const o = h.periods[i]?.score || 0;
+      return `<div><span><i style="height:${q.score / max * 90}px"><b>${q.score}</b></i><i class="h" style="height:${o / max * 90}px"><b>${o}</b></i></span>${periodLbl(i + 1)}</div>`;
+    }).join("")}</div>`;
+    const compare = `<h3>Team stats</h3>` + rows.map(([n, k]) => {
+      const x = val(a, k), y = val(h, k), sum = x + y || 1;
+      return `<div class="g-s"><p><b>${x}</b><span>${n}</span><b>${y}</b></p><div><i style="width:${x / sum * 100}%"></i><i class="h" style="width:${y / sum * 100}%"></i></div></div>`;
+    }).join("");
+    return `<div class="rf-game">${table}${flow}${bars}${compare}</div>`;
   }
 
   function renderTeamBoxscore(teamObj) {
@@ -1437,7 +1472,7 @@
     const pick = pl.picks.find(x => x.stat === stat);
     const line = pl.lines[stat] ?? pick?.line ?? Math.max(0.5, Math.floor(mean(last.map(x => x.v))) - 0.5);
     const isPick = !!pick && pick.line === line;
-    const side = pl.side || (isPick ? pick.side || "OVER" : "OVER");
+    const side = isPick ? pick.side || "OVER" : "OVER";
     const hit = v => side === "UNDER" ? v < line : v > line;
     const rate = a => a.length ? Math.round(a.filter(x => hit(x.v)).length / a.length * 100) : 0;
     const color = p => p >= 70 ? "#10b981" : p >= 50 ? "#facc15" : "#ef4444";
@@ -1480,7 +1515,7 @@
         <div><b>${esc(pl.name)}</b>${esc(pl.tri)} • ${esc(pl.found.pos)} • vs ${esc(opp)} • ${when}<br>GP ${games.length} • SZN AVG ${mean(vals).toFixed(1)} • LIVE ${liveVal}<br>${inj ? injTag(pl.name) : `<span class="rf-tag pick">ACTIVE</span>`}</div>${close}</div>
       <div class="pl-row">${stats.map(k => `<button data-stat="${esc(k)}" class="${k === stat ? "on" : ""}">${esc(PL_STATS[k] || k)}</button>`).join("")}</div>
       <div class="pl-row pl-line"><span>${label} Line</span><span><button data-step="-1">-</button><em>${line}</em><button data-step="1">+</button></span></div>
-      <div class="pl-row pl-side">${["OVER", "UNDER"].map(d => `<button data-side="${d}" class="${d === side ? "on" : ""}">${d === "OVER" ? "▲" : "▼"} ${d} ${line}${isPick && pick.odds && d === (pick.side || "OVER") ? ` @ ${Number(pick.odds).toFixed(2)}` : ""}</button>`).join("")}</div>
+      
       <div class="pl-tiles">${[["L5", games.slice(-5)], ["L10", last], ["SZN", games], [`HOME (${home.length})`, home], [`AWAY (${away.length})`, away]].map(([k, a]) => tile(k, a.length ? `${rate(a)}%` : "-", a.length ? color(rate(a)) : "")).join("")}</div>
       ${verdict}
       <div><b>LAST ${last.length} • ${label}</b>
@@ -1496,8 +1531,6 @@
   }
 
   $("plBox").addEventListener("click", e => {
-    const sd = e.target.closest("[data-side]");
-    if (sd) { pl.side = sd.dataset.side; drawPlayer(); return; }
     if (e.target.id === "plBox" || e.target.id === "plClose") { $("plBox").style.display = "none"; pl = null; return; }
     const b = e.target.closest("button");
     if (!b || !pl || pl.loading) return;

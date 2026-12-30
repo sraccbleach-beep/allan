@@ -225,6 +225,16 @@
   .rf-table tr{cursor:pointer}.rf-table .rf-who{position:sticky;left:0;background:#000;display:flex;align-items:center;gap:8px;text-align:left;font-size:13px}
   .rf-who .rf-face{width:38px;height:38px}.rf-who small{display:block;color:#71717a}
   `;
+  css.textContent += `
+  #qBox{position:fixed;inset:0;z-index:10450;background:#000;color:#fff;overflow-y:auto;padding:calc(12px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom))}
+  #qBox button{background:#27272a;color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:800;margin-top:14px}
+  .q-head{display:flex;align-items:center;gap:12px;margin-top:12px}.q-head img{width:84px}.q-head b{display:block;font-size:20px}
+  #qBox h3{font-size:14px;color:#a1a1aa;margin:18px 0 8px}
+  .q-bars{display:flex;align-items:flex-end;gap:8px;text-align:center;font-size:11px}
+  .q-bars div{flex:1}.q-bars i{display:block;background:#eab308;border-radius:6px 6px 0 0;min-height:2px}.q-bars em{font-style:normal;font-weight:800}
+  #qBox table{width:100%;margin-top:14px;border-collapse:collapse;font-size:13px;text-align:center}#qBox td,#qBox th{padding:7px 2px;border-bottom:1px solid #27272a}
+  .q-ast{display:flex;justify-content:space-between;padding:7px 0}.q-ast b{color:#f5c518}.q-ast small{color:#71717a}
+  `;
   document.head.appendChild(css);
 
   document.body.insertAdjacentHTML("beforeend", `
@@ -515,14 +525,70 @@
     const inj = injuryMap[nameKey(p.name)];
     return !!inj && (inj.status === "OUT" || /(not|n't|questionable to|doubtful to) return/i.test(inj.detail || ""));
   }
+  // Pindot sa player sa boxscore o Mythical 5: stats kada quarter
   $("feedList").addEventListener("click", e => {
-    const ava = e.target.closest(".rf-bx-ava");
-    if (!ava) return;
-    const row = ava.closest(".rf-bx-row");
-    marks[`${openGame}|${row.dataset.pid}`] = !row.classList.contains("hurt");
-    try { localStorage.setItem("nbaPropsHurtMarks", JSON.stringify(marks)); } catch (err) {}
-    render();
-  });
+    const row = e.target.closest(".rf-bx-row, .rf-m5-card");
+    if (!row || !actions.length) return;
+    e.stopPropagation();
+    openQuarters(row.dataset.pid, row.classList.contains("hurt"));
+  }, true);
+
+  function openQuarters(pid, hurt) {
+    const id = Number(pid);
+    const team = [boxGame?.awayTeam, boxGame?.homeTeam].find(t => t?.players?.some(p => Number(p.personId) === id));
+    const me = team?.players.find(p => Number(p.personId) === id);
+    if (!me) return;
+    const periods = [...new Set([1, 2, 3, 4, ...actions.map(a => a.period)])].sort((a, b) => a - b);
+    const keys = ["PTS", "REB", "AST", "3PM", "STL", "BLK", "TO", "FGM", "FGA"];
+    const q = Object.fromEntries(periods.map(p => [p, Object.fromEntries(keys.map(k => [k, 0]))]));
+    const fed = {};
+    actions.forEach(a => {
+      const c = q[a.period], mine = Number(a.personId) === id, made = a.shotResult === "Made";
+      if (!c) return;
+      const pts = a.actionType === "3pt" ? 3 : a.actionType === "2pt" ? 2 : a.actionType === "freethrow" ? 1 : 0;
+      if (mine && pts) {
+        if (made) c.PTS += pts;
+        if (pts > 1) { c.FGA++; if (made) c.FGM++; }
+        if (made && pts === 3) c["3PM"]++;
+      }
+      if (mine && a.actionType === "rebound") c.REB++;
+      if (mine && a.actionType === "steal") c.STL++;
+      if (mine && a.actionType === "block") c.BLK++;
+      if (mine && a.actionType === "turnover") c.TO++;
+      if (made && Number(a.assistPersonId) === id) {
+        c.AST++;
+        const f = fed[a.personId] || (fed[a.personId] = { n: 0, pts: 0 });
+        f.n++; f.pts += pts;
+      }
+    });
+    const nameOf = x => team.players.find(p => Number(p.personId) === Number(x))?.name || "";
+    const label = p => p > 4 ? `OT${p - 4}` : `Q${p}`;
+    const total = k => periods.reduce((m, p) => m + q[p][k], 0);
+    const top = Math.max(1, ...periods.map(p => q[p].PTS));
+    let box = $("qBox");
+    if (!box) { document.body.insertAdjacentHTML("beforeend", `<div id="qBox"></div>`); box = $("qBox"); }
+    box.innerHTML = `<button data-x="close">‹ Back</button>
+      <div class="q-head"><img alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${id}.png"><div><b>${esc(me.name)}</b><span>${total("PTS")} pts • ${total("REB")} reb • ${total("AST")} ast</span></div></div>
+      <h3>Points per quarter</h3>
+      <div class="q-bars">${periods.map(p => `<div><em>${q[p].PTS}</em><i style="height:${q[p].PTS / top * 90}px"></i>${label(p)}</div>`).join("")}</div>
+      <table><tr><th></th>${periods.map(p => `<th>${label(p)}</th>`).join("")}<th>T</th></tr>
+        ${keys.slice(0, 7).map(k => `<tr><th>${k}</th>${periods.map(p => `<td>${q[p][k]}</td>`).join("")}<td>${total(k)}</td></tr>`).join("")}
+        <tr><th>FG</th>${periods.map(p => `<td>${q[p].FGM}/${q[p].FGA}</td>`).join("")}<td>${total("FGM")}/${total("FGA")}</td></tr></table>
+      ${Object.keys(fed).length ? `<h3>Assist breakdown</h3>` + Object.entries(fed).sort((a, b) => b[1].n - a[1].n).map(([p, f]) => `<div class="q-ast"><span>${esc(nameOf(p))} <small>${f.pts} pts</small></span><b>${f.n} ast</b></div>`).join("") : ""}
+      <button data-x="season">Season stats & line</button> <button data-x="hurt">${hurt ? "Remove injured mark" : "Mark as injured"}</button>`;
+    box.style.display = "block";
+    box.onclick = e => {
+      const x = e.target.dataset.x;
+      if (!x) return;
+      box.style.display = "none";
+      if (x === "season") openPlayer(me.name);
+      if (x === "hurt") {
+        marks[`${openGame}|${pid}`] = !hurt;
+        try { localStorage.setItem("nbaPropsHurtMarks", JSON.stringify(marks)); } catch (err) {}
+        render();
+      }
+    };
+  }
 
   function renderTeamBoxscore(teamObj) {
     const list = $("feedList");
@@ -1029,6 +1095,7 @@
       };
     });
 
+    $("feedBetBar").style.display = activeTab === "MYTHICAL" ? "" : "none";
     const isFeedTab = activeTab === "FEED";
     $("feedFilterBar").style.display = isFeedTab && !isPre ? "flex" : "none";
     $("feedScores").innerHTML = quarterScoresHtml();
@@ -1355,6 +1422,8 @@
     openPlayer(name, el.dataset.ps);
   });
 
+  // "My bet" nasa Mythical 5 lang
+  $("feedTabs").after($("feedBetBar"));
   $("feedClose").style.display = "none"; // viewer: ito lang ang screen
   $("feedBtn").style.display = "none";
   $("feedPlayer").onchange = e => { filter = e.target.value; $("feedList").scrollTop = 0; render(); };

@@ -399,6 +399,7 @@ function initApp() {
     const shown = id => document.getElementById(id).style.display === "flex";
     if (shown("plBox")) document.getElementById("plBox").click();
     else if (shown("betModal")) document.getElementById("betCancel").click();
+    else if (document.getElementById("qBox")?.style.display === "block") document.getElementById("qBox").style.display = "none";
     else if (document.getElementById("home")?.style.display === "none") window.showHome();
     else App.exitApp();
   });

@@ -253,6 +253,28 @@
   #feedCard.compact #feedScores{display:none}
   html body #feedPicks{flex:1;min-height:0;max-height:none}
   `;
+  css.textContent += `
+  #qBox{padding-top:env(safe-area-inset-top)!important}
+  .q-strip{display:flex;gap:10px;overflow-x:auto;align-items:center;padding:8px 0;scrollbar-width:none}
+  #qBox .q-strip button{margin:0;border-radius:50%;width:40px;height:40px;flex:none;padding:0;font-size:20px}
+  .q-strip span{flex:none;text-align:center;border-bottom:3px solid transparent}.q-strip span.on{border-color:#f5c518}
+  .q-strip img,.q-row img{width:44px;height:44px;border-radius:50%;object-fit:cover;background:#3f1d2b}
+  .q-strip small{display:block;font-size:10px}
+  .q-head img{width:76px;height:76px;border-radius:50%;object-fit:cover;background:#3f1d2b}
+  .q-head p{font-size:15px;color:#a1a1aa}.q-head p b{display:inline;font-size:32px;color:#fff;margin-left:8px}
+  .q-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:12px 4px;margin-top:16px}
+  .q-grid b{display:block;font-size:17px}.q-grid small{font-size:10px;color:#71717a}
+  #qBox .q-tabs button{background:none;color:#fff;padding:6px 10px;font-size:16px}#qBox .q-tabs button.on{color:#f5c518}
+  .q-row{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:14px}.q-row span{flex:1}.q-row b{color:#f5c518}.q-row small{color:#71717a}
+  .q-act{display:flex;flex-wrap:wrap;gap:8px}
+  .rf-game{padding:12px}.rf-game table{width:100%;border-collapse:collapse;text-align:center;margin-bottom:22px;font-size:16px}
+  .rf-game td,.rf-game th{padding:11px 4px;border-bottom:1px solid #27272a}.rf-game th{color:#a1a1aa;font-size:12px}
+  .pl-logo{position:absolute!important;right:8px;top:8px;width:110px!important;height:110px!important;opacity:.18;background:none!important}
+  .pl-hero{position:relative;overflow:hidden}
+  .pl-side button{flex:1}.pl-dvp{color:#f59e0b;font-size:12px;font-weight:800;margin:6px 0}
+  .pl-h2h{border:1px solid #27272a;border-radius:12px;padding:10px;background:#0a0a0a;margin:8px 0}
+  .pl-h2h i{display:inline-block;font-style:normal;background:#7f1d1d;border-radius:6px;padding:4px 9px;margin:6px 4px 0 0;font-weight:900}.pl-h2h i.ok{background:#065f46}
+  `;
   document.head.appendChild(css);
 
   document.body.insertAdjacentHTML("beforeend", `
@@ -551,53 +573,65 @@
     openQuarters(row.dataset.pid, row.classList.contains("hurt"));
   }, true);
 
-  function openQuarters(pid, hurt) {
+  function openQuarters(pid, hurt, per = 0) {
     const id = Number(pid);
     const team = [boxGame?.awayTeam, boxGame?.homeTeam].find(t => t?.players?.some(p => Number(p.personId) === id));
     const me = team?.players.find(p => Number(p.personId) === id);
     if (!me) return;
+    const head = (x, c = "") => `<img class="${c}" alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${Number(x)}.png">`;
+    const label = p => p > 4 ? `OT${p - 4}` : `Q${p}`;
     const periods = [...new Set([1, 2, 3, 4, ...actions.map(a => a.period)])].sort((a, b) => a - b);
-    const keys = ["PTS", "REB", "AST", "3PM", "STL", "BLK", "TO", "FGM", "FGA"];
-    const q = Object.fromEntries(periods.map(p => [p, Object.fromEntries(keys.map(k => [k, 0]))]));
+    // Bilang mula sa play-by-play (per = 0 ay buong laro)
+    const count = p => {
+      const c = { PTS: 0, REB: 0, AST: 0, STL: 0, BLK: 0, TO: 0, PF: 0, OREB: 0, DREB: 0, FGM: 0, FGA: 0, TPM: 0, TPA: 0, FTM: 0, FTA: 0 };
+      actions.filter(a => !p || a.period === p).forEach(a => {
+        const made = a.shotResult === "Made";
+        if (made && Number(a.assistPersonId) === id) c.AST++;
+        if (Number(a.personId) !== id) return;
+        if (a.actionType === "2pt" || a.actionType === "3pt") {
+          c.FGA++; if (a.actionType === "3pt") c.TPA++;
+          if (made) { c.FGM++; c.PTS += a.actionType === "3pt" ? 3 : 2; if (a.actionType === "3pt") c.TPM++; }
+        }
+        if (a.actionType === "freethrow") { c.FTA++; if (made) { c.FTM++; c.PTS++; } }
+        if (a.actionType === "rebound") { c.REB++; c[a.subType === "offensive" ? "OREB" : "DREB"]++; }
+        const k = { steal: "STL", block: "BLK", turnover: "TO", foul: "PF" }[a.actionType];
+        if (k) c[k]++;
+      });
+      c.RT = c.PTS + .4 * c.FGM - .7 * c.FGA - .4 * (c.FTA - c.FTM) + .7 * c.OREB + .3 * c.DREB + c.STL + .7 * c.AST + .7 * c.BLK - .4 * c.PF - c.TO;
+      return c;
+    };
+    const c = count(per), all = count(0), st = me.statistics || {};
+    const pct = (m, a) => a ? (m / a * 100).toFixed(1) : "0";
+    const cell = (k, v, col = "") => `<span><b style="color:${col}">${v}</b><small>${k}</small></span>`;
+    const pm = Number(st.plusMinusPoints) || 0;
+    const min = /PT(\d+)M/.exec(st.minutesCalculated || st.minutes || "");
+    const byQ = periods.map(p => [p, count(p).RT]);
+    const top = Math.max(1, ...byQ.map(x => x[1]));
     const fed = {};
-    actions.forEach(a => {
-      const c = q[a.period], mine = Number(a.personId) === id, made = a.shotResult === "Made";
-      if (!c) return;
-      const pts = a.actionType === "3pt" ? 3 : a.actionType === "2pt" ? 2 : a.actionType === "freethrow" ? 1 : 0;
-      if (mine && pts) {
-        if (made) c.PTS += pts;
-        if (pts > 1) { c.FGA++; if (made) c.FGM++; }
-        if (made && pts === 3) c["3PM"]++;
-      }
-      if (mine && a.actionType === "rebound") c.REB++;
-      if (mine && a.actionType === "steal") c.STL++;
-      if (mine && a.actionType === "block") c.BLK++;
-      if (mine && a.actionType === "turnover") c.TO++;
-      if (made && Number(a.assistPersonId) === id) {
-        c.AST++;
-        const f = fed[a.personId] || (fed[a.personId] = { n: 0, pts: 0 });
-        f.n++; f.pts += pts;
-      }
+    actions.filter(a => a.shotResult === "Made" && Number(a.assistPersonId) === id && (!per || a.period === per)).forEach(a => {
+      const f = fed[a.personId] || (fed[a.personId] = { n: 0, pts: 0 });
+      f.n++; f.pts += a.actionType === "3pt" ? 3 : 2;
     });
     const nameOf = x => team.players.find(p => Number(p.personId) === Number(x))?.name || "";
-    const label = p => p > 4 ? `OT${p - 4}` : `Q${p}`;
-    const total = k => periods.reduce((m, p) => m + q[p][k], 0);
-    const top = Math.max(1, ...periods.map(p => q[p].PTS));
+    const plays = actions.filter(a => Number(a.personId) === id && a.description && (!per || a.period === per)).slice(-8).reverse();
     let box = $("qBox");
     if (!box) { document.body.insertAdjacentHTML("beforeend", `<div id="qBox"></div>`); box = $("qBox"); }
-    box.innerHTML = `<button data-x="close">‹ Back</button>
-      <div class="q-head"><img alt="" src="https://${nbaCdn}/headshots/nba/latest/260x190/${id}.png"><div><b>${esc(me.name)}</b><span>${total("PTS")} pts • ${total("REB")} reb • ${total("AST")} ast</span></div></div>
-      <h3>Points per quarter</h3>
-      <div class="q-bars">${periods.map(p => `<div><em>${q[p].PTS}</em><i style="height:${q[p].PTS / top * 90}px"></i>${label(p)}</div>`).join("")}</div>
-      <table><tr><th></th>${periods.map(p => `<th>${label(p)}</th>`).join("")}<th>T</th></tr>
-        ${keys.slice(0, 7).map(k => `<tr><th>${k}</th>${periods.map(p => `<td>${q[p][k]}</td>`).join("")}<td>${total(k)}</td></tr>`).join("")}
-        <tr><th>FG</th>${periods.map(p => `<td>${q[p].FGM}/${q[p].FGA}</td>`).join("")}<td>${total("FGM")}/${total("FGA")}</td></tr></table>
-      ${Object.keys(fed).length ? `<h3>Assist breakdown</h3>` + Object.entries(fed).sort((a, b) => b[1].n - a[1].n).map(([p, f]) => `<div class="q-ast"><span>${esc(nameOf(p))} <small>${f.pts} pts</small></span><b>${f.n} ast</b></div>`).join("") : ""}
-      <button data-x="bet">➕ Add to bet</button> <button data-x="season">Season stats & line</button> <button data-x="hurt">${hurt ? "Remove injured mark" : "Mark as injured"}</button>`;
+    box.innerHTML = `<div class="q-strip"><button data-x="close">‹</button>${team.players.filter(p => p.played === "1").map(p => `<span data-x="p" data-id="${Number(p.personId)}" class="${Number(p.personId) === id ? "on" : ""}">${head(p.personId)}<small>${p.statistics?.points ?? 0}</small></span>`).join("")}</div>
+      <div class="q-head">${head(id)}<div><span>${esc(me.name)} • ${esc(team.teamTricode)}</span><p><b>${all.PTS}</b> pts <b>${all.REB}</b> reb <b>${all.AST}</b> ast</p></div></div>
+      <div class="q-grid">${cell("MIN", per ? "-" : min ? Number(min[1]) : 0)}${cell("PTS", c.PTS)}${cell("REB", c.REB)}${cell("AST", c.AST)}${cell("STL", c.STL)}${cell("BLK", c.BLK)}${cell("+/-", per ? "-" : pm, per ? "" : pm < 0 ? "#ef4444" : "#10b981")}${cell("FG%", pct(c.FGM, c.FGA))}${cell("FG", `${c.FGM}/${c.FGA}`)}${cell("3FG", `${c.TPM}/${c.TPA}`)}${cell("FTS", `${c.FTM}/${c.FTA}`)}${cell("TO", c.TO)}${cell("PF", c.PF)}${cell("OREB", c.OREB)}${cell("DREB", c.DREB)}${cell("TS%", pct(c.PTS, 2 * (c.FGA + .44 * c.FTA)))}</div>
+      <div class="q-tabs">${[0, ...periods].map(p => `<button data-x="q" data-q="${p}" class="${p === per ? "on" : ""}">${p ? label(p) : "All"}</button>`).join("")}</div>
+      <h3>Rating breakdown</h3>
+      <div class="q-bars">${byQ.map(([p, v]) => `<div><em>${v.toFixed(1)}</em><i style="height:${Math.max(2, v / top * 90)}px"></i>${label(p)}</div>`).join("")}</div>
+      ${Object.keys(fed).length ? `<h3>Assist breakdown</h3>` + Object.entries(fed).sort((a, b) => b[1].n - a[1].n).map(([p, f]) => `<div class="q-row">${head(p)}<span>${esc(nameOf(p))} <small>${f.pts} pts</small></span><b>${f.n} ast</b></div>`).join("") : ""}
+      ${plays.length ? `<h3>Plays</h3>` + plays.map(a => `<div class="q-row">${head(id)}<span><small>${esc(a.scoreAway)}-${esc(a.scoreHome)} • ${label(a.period)} ${clockRaw(a.clock).text}</small><br>${esc(a.description)}</span></div>`).join("") : ""}
+      <div class="q-act"><button data-x="bet">➕ Add to bet</button><button data-x="season">Season stats & line</button><button data-x="hurt">${hurt ? "Remove injured" : "Mark injured"}</button></div>`;
+    if (box.style.display !== "block") box.scrollTop = 0;
     box.style.display = "block";
     box.onclick = e => {
-      const x = e.target.dataset.x;
+      const el = e.target.closest("[data-x]"), x = el?.dataset.x;
       if (!x) return;
+      if (x === "q") return openQuarters(pid, hurt, Number(el.dataset.q));
+      if (x === "p") return openQuarters(el.dataset.id, !!marks[`${openGame}|${el.dataset.id}`], per);
       box.style.display = "none";
       if (x === "season") openPlayer(me.name);
       if (x === "bet") { openBetForm(); $("betPlayer").value = me.name; chips(); }
@@ -607,6 +641,14 @@
         render();
       }
     };
+  }
+
+  function gameHtml() {
+    const table = quarterScoresHtml(), a = boxGame?.awayTeam, h = boxGame?.homeTeam;
+    if (!table) return `<div class="rf-empty">The game has not started yet.</div>`;
+    const rows = [["FG%", "fieldGoalsPercentage"], ["3PM", "threePointersMade"], ["FTM", "freeThrowsMade"], ["REB", "reboundsTotal"], ["AST", "assists"], ["STL", "steals"], ["BLK", "blocks"], ["TO", "turnovers"]];
+    const val = (t, k) => k.endsWith("Percentage") ? ((t.statistics?.[k] || 0) * 100).toFixed(1) : t.statistics?.[k] ?? 0;
+    return `<div class="rf-game">${table}<table><tr><th>${esc(a.teamTricode)}</th><th></th><th>${esc(h.teamTricode)}</th></tr>${rows.map(([n, k]) => `<tr><td>${val(a, k)}</td><th>${n}</th><td>${val(h, k)}</td></tr>`).join("")}</table></div>`;
   }
 
   function renderTeamBoxscore(teamObj) {
@@ -1023,6 +1065,7 @@
       return `<div class="rf-pre"><span>STARTS IN</span><b>${left}</b><span>${day} • ${phTime(g.gameDateTimeUTC)} (PH time)</span></div>` ;
     }
     if (activeTab === "MYTHICAL") return prePicksHtml(g);
+    if (activeTab === "GAME") return gameHtml();
 
     const tris = [preTeams(g)[activeTab === "AWAY" ? 0 : 1]];
     const states = tris.map(t => preCache[t]);
@@ -1130,6 +1173,7 @@
     $("feedTabs").innerHTML = `
       <button class="rf-tab${activeTab === "FEED" ? " active" : ""}" data-tab="FEED">Feed ▾</button>
       <button class="rf-tab${activeTab === "MYTHICAL" ? " active" : ""}" data-tab="MYTHICAL">Picks</button>
+      <button class="rf-tab${activeTab === "GAME" ? " active" : ""}" data-tab="GAME">Game</button>
       <button class="rf-tab${activeTab === "AWAY" ? " active" : ""}" data-tab="AWAY">${esc(awayTri || "Away")}</button>
       <button class="rf-tab${activeTab === "HOME" ? " active" : ""}" data-tab="HOME">${esc(homeTri || "Home")}</button>`;
     $("feedTabs").querySelectorAll(".rf-tab").forEach(b => {
@@ -1143,7 +1187,7 @@
     $("feedBetBar").style.display = activeTab === "MYTHICAL" ? "" : "none";
     const isFeedTab = activeTab === "FEED";
     $("feedFilterBar").style.display = isFeedTab && !isPre ? "flex" : "none";
-    $("feedScores").innerHTML = quarterScoresHtml();
+    $("feedScores").innerHTML = "";
     const tracker = $("feedPicks"), keepPicks = tracker.scrollTop;
     const html = picksHtml();
     // sa pre-game, may sariling cards na ang picks, kaya taya lang ang nasa taas
@@ -1155,6 +1199,7 @@
     tracker.scrollTop = keepPicks;
 
     if (isPre) { renderPreGame(g); return; }
+    if (activeTab === "GAME") { $("feedList").innerHTML = gameHtml(); return; }
 
     if (activeTab === "MYTHICAL") {
       $("feedList").innerHTML = `<div class="rf-empty">No picks for this game.</div>`;
@@ -1392,7 +1437,7 @@
     const pick = pl.picks.find(x => x.stat === stat);
     const line = pl.lines[stat] ?? pick?.line ?? Math.max(0.5, Math.floor(mean(last.map(x => x.v))) - 0.5);
     const isPick = !!pick && pick.line === line;
-    const side = isPick ? pick.side || "OVER" : "OVER";
+    const side = pl.side || (isPick ? pick.side || "OVER" : "OVER");
     const hit = v => side === "UNDER" ? v < line : v > line;
     const rate = a => a.length ? Math.round(a.filter(x => hit(x.v)).length / a.length * 100) : 0;
     const color = p => p >= 70 ? "#10b981" : p >= 50 ? "#facc15" : "#ef4444";
@@ -1431,25 +1476,28 @@
     const avg10 = mean(last.map(x => x.v));
 
     box.innerHTML =
-      `<div class="pl-hero"><img alt="" src="https://${espnCdn}/i/headshots/nba/players/full/${Number(pl.found.id)}.png" onerror="this.style.visibility='hidden'">
+      `<div class="pl-hero"><img class="pl-logo" alt="" src="${teamLogo(pl.tri)}"><img alt="" src="https://${espnCdn}/i/headshots/nba/players/full/${Number(pl.found.id)}.png" onerror="this.style.visibility='hidden'">
         <div><b>${esc(pl.name)}</b>${esc(pl.tri)} • ${esc(pl.found.pos)} • vs ${esc(opp)} • ${when}<br>GP ${games.length} • SZN AVG ${mean(vals).toFixed(1)} • LIVE ${liveVal}<br>${inj ? injTag(pl.name) : `<span class="rf-tag pick">ACTIVE</span>`}</div>${close}</div>
       <div class="pl-row">${stats.map(k => `<button data-stat="${esc(k)}" class="${k === stat ? "on" : ""}">${esc(PL_STATS[k] || k)}</button>`).join("")}</div>
       <div class="pl-row pl-line"><span>${label} Line</span><span><button data-step="-1">-</button><em>${line}</em><button data-step="1">+</button></span></div>
-      ${isPick ? `<div class="pl-tiles">${tile("PICK", `${side === "UNDER" ? "▼" : "▲"} ${side} ${line}${pick.odds ? ` @ ${Number(pick.odds).toFixed(2)}` : ""}`)}</div>` : ""}
+      <div class="pl-row pl-side">${["OVER", "UNDER"].map(d => `<button data-side="${d}" class="${d === side ? "on" : ""}">${d === "OVER" ? "▲" : "▼"} ${d} ${line}${isPick && pick.odds && d === (pick.side || "OVER") ? ` @ ${Number(pick.odds).toFixed(2)}` : ""}</button>`).join("")}</div>
       <div class="pl-tiles">${[["L5", games.slice(-5)], ["L10", last], ["SZN", games], [`HOME (${home.length})`, home], [`AWAY (${away.length})`, away]].map(([k, a]) => tile(k, a.length ? `${rate(a)}%` : "-", a.length ? color(rate(a)) : "")).join("")}</div>
       ${verdict}
       <div><b>LAST ${last.length} • ${label}</b>
         <div class="pl-plot">${last.map(x => `<div class="pl-col">${x.v}<small>${x.min}m</small><i style="height:${Math.max(3, Math.round(x.v / max * 100))}px;background:${hit(x.v) ? "#10b981" : "#ef4444"}"></i></div>`).join("")}<div class="pl-mark" style="bottom:${Math.round(line / max * 100)}px"></div></div>
         <div class="pl-x">${last.map(x => `<span>${esc(x.opp)}</span>`).join("")}</div></div>
-      <b>MATCHUP vs ${esc(opp)}</b>
+      <b>MATCHUP vs ${esc(opp)}</b>${isPick && pick.dvp?.rank ? `<div class="pl-dvp">🟡 #${Number(pick.dvp.rank)} DEF vs ${esc(pl.found.pos)} (${esc(opp)})</div>` : ""}
       <div class="pl-tiles">${tile(`HIT vs ${opp}`, h2h.length ? `${h2h.filter(x => hit(x.v)).length}/${h2h.length}` : "-")}${tile("MIN (L5)", mean(games.slice(-5).map(x => x.min)).toFixed(1))}${tile("L10 AVG vs LINE", `${avg10.toFixed(1)} (${avg10 >= line ? "+" : ""}${(avg10 - line).toFixed(1)})`, avg10 > line ? "#10b981" : "#ef4444")}</div>
+      ${h2h.length ? `<div class="pl-h2h"><b>🆚 vs ${esc(opp)} • ${label}</b><div>${h2h.filter(x => hit(x.v)).length}/${h2h.length} ${side === "UNDER" ? "under" : "over"} ${line}</div>${h2h.map(x => `<i class="${hit(x.v) ? "ok" : ""}">${x.v}</i>`).join("")}</div>` : ""}
       <b>ESPN GAME LOG (${games.length} GP)</b>
       <table class="pl-log"><tr><th>DATE</th><th>OPP</th><th>MIN</th><th>${label}</th>${cols.map(k => `<th>${PL_STATS[k]}</th>`).join("")}</tr>${rows}</table>
-      ${games.length > 10 ? `<button id="plAll">${pl.all ? "Itago" : "Ipakita lahat"}</button>` : ""}`;
+      ${games.length > 10 ? `<button id="plAll">${pl.all ? "Hide" : "Show all"}</button>` : ""}`;
     pl.line = line;
   }
 
   $("plBox").addEventListener("click", e => {
+    const sd = e.target.closest("[data-side]");
+    if (sd) { pl.side = sd.dataset.side; drawPlayer(); return; }
     if (e.target.id === "plBox" || e.target.id === "plClose") { $("plBox").style.display = "none"; pl = null; return; }
     const b = e.target.closest("button");
     if (!b || !pl || pl.loading) return;

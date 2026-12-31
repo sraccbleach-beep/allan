@@ -1107,7 +1107,7 @@
       const side = x.side || "OVER", stat = x.stat === "TPM" ? "3PM" : STAT_LABELS[x.stat] || x.stat;
       const passed = v => side === "OVER" ? v > x.line : v < x.line;
       const parts = { PRA: ["PTS", "REB", "AST"], PR: ["PTS", "REB"], PA: ["PTS", "AST"], RA: ["REB", "AST"], SB: ["STL", "BLK"] }[x.stat] || [x.stat];
-      const newest = p?.av?.newest || [];
+      const newest = averages(p?.logs)?.newest || [];
       const vals = newest.map(i => parts.reduce((m, k) => m + (p.logs[k]?.[i] || 0), 0));
       const l10 = vals.slice(0, 10);
       const rate = a => a.length ? Math.round(a.filter(passed).length / a.length * 100) : null;
@@ -1118,13 +1118,27 @@
       const proj = x.proj != null ? Number(x.proj).toFixed(1) : avg(l10)?.toFixed(1);
       const mins = avg(newest.slice(0, 5).map(i => p.logs.MIN?.[i] || 0));
       const out = p ? (preCache[p.tri]?.players || []).filter(y => y !== p && /out/i.test(injuryOf(y.name)?.status || "")).map(y => y.name) : [];
-      const why = [
-        l10.length && `${side === "OVER" ? "Over" : "Under"} in ${rate(l10)}% of last ${l10.length}, ${rate(vals)}% this season`,
-        mins != null && `Averaging ${mins.toFixed(1)} minutes in last 5`,
-        proj != null && `${x.proj != null ? "Projection" : "Recent average"} ${proj} vs line ${x.line}`,
+      const f1 = v => v.toFixed(1), l5 = vals.slice(0, 5);
+      const overUnder = side === "OVER" ? "Over" : "Under";
+      // Average sa huling 10 laro na wala ang naka-OUT na kakampi
+      const without = p ? (preCache[p.tri]?.players || []).filter(y => y !== p && out.includes(y.name) && y.logs).map(y => {
+        const theirs = new Set((y.logs.dates || []).filter((d, i) => y.logs.MIN[i] > 0));
+        const v = newest.slice(0, 10).map((i, n) => theirs.has(p.logs.dates[i]) ? null : vals[n]).filter(n => n != null);
+        return theirs.size && v.length >= 2 ? `Without ${y.name}: ${f1(avg(v))} avg ${stat} (${v.length} of last ${l10.length} games)` : null;
+      }).filter(Boolean).slice(0, 2) : [];
+      const computed = [
+        l10.length && `${overUnder} ${x.line} in ${l10.filter(passed).length} of last ${l10.length} (${rate(l10)}%), ${rate(vals)}% this season`,
+        l5.length && `Last 5: ${l5.join(", ")} (avg ${f1(avg(l5))})`,
+        vals.length && `Season average ${f1(avg(vals))} ${stat} in ${vals.length} games vs line ${x.line}`,
+        l10.length && `Last ${l10.length} range: low ${Math.min(...l10)}, high ${Math.max(...l10)}`,
+        mins != null && `Averaging ${f1(mins)} minutes in last 5`,
+        x.proj != null && `Projection ${proj} vs line ${x.line}`,
         edge != null && (edge >= 5 ? `Good edge (+${edge}%)` : edge >= 0 ? `Thin edge (+${edge}%)` : `No value at this price (${edge}%)`),
+        ...without,
         out.length && `Out: ${out.slice(0, 3).join(", ")}`
       ].filter(Boolean);
+      // Mas unahin ang paliwanag galing sa desktop app kung naka-publish
+      const why = x.why?.length ? [...x.why, ...(out.length ? [`Out: ${out.slice(0, 3).join(", ")}`] : [])] : computed;
       const top = Math.max(x.line * 1.2, ...l10, 1);
       const tile = (k, v) => v == null ? "" : `<span><small>${k}</small><b>${v}</b></span>`;
       return `<div class="pc" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
@@ -1135,7 +1149,7 @@
         <div class="pc-tiles">${tile(x.proj != null ? "PROJECTION" : "L10 AVG", proj)}${tile("NEEDS", need == null ? null : need + "%")}${tile("EDGE", edge == null ? null : (edge >= 0 ? "+" : "") + edge + "%")}${need == null ? tile("L5 HIT", rate(vals.slice(0, 5)) == null ? null : rate(vals.slice(0, 5)) + "%") : ""}</div>
         ${l10.length ? `<div class="pc-chart">${[...l10].reverse().map(v => `<u class="${passed(v) ? "ok" : ""}" style="height:${Math.max(4, v / top * 100)}%"><s>${v}</s></u>`).join("")}<hr style="bottom:${x.line / top * 100}%"></div><small class="pc-note">Last ${l10.length} games • yellow = line ${x.line}${x.prob == null ? " • % = last 10 hit rate" : ""}</small>` : `<small class="pc-note">No game log yet.</small>`}
         ${why.length ? `<details onclick="event.stopPropagation()"><summary>Why?</summary><ul>${why.map(w => `<li>${esc(w)}</li>`).join("")}</ul></details>` : ""}
-        ${x.dvp?.rank ? `<div class="pc-dvp">🔴 #${Number(x.dvp.rank)} DEF vs ${esc(p?.pos || "position")}</div>` : ""}
+        ${x.dvp?.rank ? `<div class="pc-dvp">${x.dvp.label ? esc(x.dvp.label) : `🔴 #${Number(x.dvp.rank)} DEF vs ${esc(p?.pos || "position")}`}</div>` : ""}
       </div>`;
     };
     return `<div class="rf-picks-title">${myLocks[openGame] ? "🔒 LOCKED PICKS" : "🎯 RECOMMENDED PICKS"}</div>` +

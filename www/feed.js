@@ -287,6 +287,15 @@
   .g-s{margin:10px 0}.g-s p{display:flex;justify-content:space-between;font-size:14px}.g-s p span{font-size:11px;color:#a1a1aa}
   .g-s>div{display:flex;gap:3px;height:7px;margin-top:4px}.g-s i{background:#f5c518;border-radius:4px}.g-s i.h{background:#3b82f6}
   `;
+  css.textContent += `
+  #feedBetBar{display:flex;align-items:center;gap:8px}
+  #pickSeg{display:flex;flex:1;background:#18181b;border-radius:10px;padding:3px}
+  #pickSeg button{flex:1;background:none;border:0;border-radius:8px;color:#a1a1aa;font-weight:800;font-size:12px;padding:8px 4px}
+  #pickSeg button.on{background:#f5c518;color:#000}
+  .rf-boxes{border:0!important;overflow:visible!important}
+  .rf-box{border:1px solid #27272a!important;border-left:3px solid #f5c518!important;border-radius:14px;margin-bottom:8px;background:linear-gradient(135deg,#1c1917,#0a0a0a)}
+  .bx-who{display:flex;justify-content:center;align-items:center;gap:8px;font-weight:800}.bx-who .rf-face{width:42px;height:42px}
+  `;
   document.head.appendChild(css);
 
   document.body.insertAdjacentHTML("beforeend", `
@@ -298,7 +307,7 @@
       </div>
       <div id="feedHero" class="rf-hero"></div>
       <div id="feedScores"></div>
-      <div id="feedBetBar"><button id="feedAddBet">➕ My bet</button></div>
+      <div id="feedBetBar"><button id="feedAddBet">➕ Add bet</button></div>
       <div id="feedPicks"></div>
       <div id="feedTabs" class="rf-tabs"></div>
       <div id="feedFilterBar" class="rf-filterbar"><select id="feedPlayer"></select><button id="feedMine" class="rf-chip">⭐ Picks only</button><div id="feedQuarters"></div></div>
@@ -915,6 +924,7 @@
   try { folds = JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch (e) {}
   const saveFolds = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(folds)); } catch (e) {} };
   const parlayOf = x => x.parlay || "Parlay 1"; // lumang taya na walang pangalan
+  let pickView = "rec";
   function picksHtml() {
     const all = myPicks();
     const everyone = [boxGame?.awayTeam, boxGame?.homeTeam].flatMap(t => t?.players || []);
@@ -934,8 +944,10 @@
       return `<div class="${folds[id] ? "shut" : ""}"><div class="rf-picks-title" data-fold="${esc(id)}">${title} (${list.length})${score} <span class="rf-fold"></span></div><div class="rf-picks">${list.map(card).join("")}</div></div>`;
     };
     const own = all.filter(x => x.own != null);
-    return [...new Set(own.map(parlayOf))].map(n => section(`own:${n}`, `💰 ${esc(n)}`, own.filter(x => parlayOf(x) === n), true)).join("") +
-      section("model", myLocks[openGame] ? "🔒 LOCKED PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
+    if (pickView === "mine") return [...new Set(own.map(parlayOf))].map(n => section(`own:${n}`, `💰 ${esc(n)}`, own.filter(x => parlayOf(x) === n), true)).join("") ||
+      `<div class="rf-empty">No bets yet. Tap “Add bet”.</div>`;
+    if (currentGame()?.gameStatus === 1) return "";
+    return section("model", myLocks[openGame] ? "🔒 LOCKED PICKS" : "🎯 RECOMMENDED PICKS", all.filter(x => x.own == null));
   }
   function fillParlays(selected) {
     const used = (viewerBets[openGame] || []).map(parlayOf);
@@ -979,6 +991,7 @@
   }
 
   function openBetForm() {
+    pickView = "mine";
     const g = currentGame();
     const names = new Set();
     [boxGame?.awayTeam, boxGame?.homeTeam].forEach(t => (t?.players || []).forEach(p => names.add(p.name)));
@@ -1074,8 +1087,8 @@
       const passed = v => side === "OVER" ? v > x.line : v < x.line;
       const last = statsOf(p, x.stat);
       return `<div class="rf-box" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
-        <div>${esc(x.name)} ${side === "OVER" ? "O" : "U"} ${x.line} ${injTag(x.name)}</div>
-        <b>${x.odds ? Number(x.odds).toFixed(2) : side}</b>
+        <div class="bx-who">${p ? face(p.id) : ""}<span>${esc(x.name)} ${injTag(x.name)}</span></div>
+        <b>${side} ${x.line} ${esc(STAT_LABELS[x.stat] || x.stat)}${x.odds ? ` @ ${Number(x.odds).toFixed(2)}` : ""}</b>
         ${last.length ? `<div class="rf-dots">${[...last].reverse().map(v => `<i class="${passed(v) ? "ok" : ""}">${v}</i>`).join("")} ${last.filter(passed).length}/${last.length}</div>` : ""}
       </div>`;
     };
@@ -1229,7 +1242,11 @@
     tracker.innerHTML = isPre && !(viewerBets[openGame] || []).length ? "" : html;
     const onPicks = activeTab === "MYTHICAL";
     tracker.style.display = onPicks && tracker.innerHTML ? "" : "none";
-    $("feedList").style.display = onPicks && !isPre && tracker.innerHTML ? "none" : "";
+    $("feedList").style.display = onPicks && (pickView === "mine" || (!isPre && tracker.innerHTML)) ? "none" : "";
+    if (onPicks) {
+      const n = (viewerBets[openGame] || []).length;
+      $("pickSeg").innerHTML = [["rec", "🎯 Recommended"], ["mine", `💰 My bets${n ? ` (${n})` : ""}`]].map(([v, t]) => `<button data-v="${v}" class="${pickView === v ? "on" : ""}">${t}</button>`).join("");
+    }
     if (onPicks) $("feedCard").classList.remove("compact");
     tracker.scrollTop = keepPicks;
 
@@ -1251,7 +1268,7 @@
     $("feedMine").classList.toggle("on", onlyPicks);
     const lastQ = Math.max(4, ...actions.map(a => a.period || 0));
     $("feedQuarters").innerHTML = [0, ...Array.from({ length: lastQ }, (v, i) => i + 1)]
-      .map(n => `<button class="rf-chip${quarter === n ? " on" : ""}" data-q="${n}">${n ? periodLbl(n) : "Lahat"}</button>`).join("");
+      .map(n => `<button class="rf-chip${quarter === n ? " on" : ""}" data-q="${n}">${n ? periodLbl(n) : "All"}</button>`).join("");
 
     const players = new Map();
     actions.forEach(a => {
@@ -1559,6 +1576,11 @@
     else if (l.scrollTop < 10) card.classList.remove("compact");
   });
   $("feedTabs").after($("feedBetBar"), $("feedPicks"));
+  $("feedBetBar").insertAdjacentHTML("afterbegin", `<div id="pickSeg"></div>`);
+  $("pickSeg").onclick = e => {
+    const b = e.target.closest("button");
+    if (b) { pickView = b.dataset.v; render(); }
+  };
   $("feedClose").style.display = "none"; // viewer: ito lang ang screen
   $("feedBtn").style.display = "none";
   $("feedPlayer").onchange = e => { filter = e.target.value; $("feedList").scrollTop = 0; render(); };

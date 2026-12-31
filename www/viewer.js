@@ -27,11 +27,6 @@ window.fetch = (url, opts = {}) => {
     headers = target.startsWith(cdn)
       ? { "User-Agent": UA, Origin: "https://www.nba.com", Referer: "https://www.nba.com/" }
       : { "User-Agent": UA };
-    // Iwas sa naka-cache na lumang sagot (o lumang error) ng live data
-    if (target.includes("/liveData/")) {
-      target += `?t=${Date.now()}`;
-      headers["Cache-Control"] = "no-cache";
-    }
   }
   const ms = target.includes("scheduleLeague") || target === "/api/schedule" ? 45000 : 15000;
   let timer;
@@ -405,3 +400,17 @@ function initApp() {
   });
 }
 initApp();
+
+// Kapag 403, burahin ang cookies (kapalit ng manual na "clear data"), isang beses kada minuto
+(function () {
+  const next = window.fetch;
+  let cleared = 0;
+  window.fetch = async (...args) => {
+    const res = await next(...args);
+    if (res.status === 403 && Date.now() - cleared > 60000) {
+      cleared = Date.now();
+      try { await window.Capacitor?.Plugins?.CapacitorCookies?.clearAllCookies(); } catch (e) {}
+    }
+    return res;
+  };
+})();

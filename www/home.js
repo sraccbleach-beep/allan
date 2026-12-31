@@ -66,12 +66,13 @@
   }
 
   // Power ranking: average Game Score sa huling 3 araw na may tapos na laro
-  let ranked = "", ranking = false;
+  let ranked = "", ranking = false, powerAt = 0;
   async function power() {
     const done = games().filter(g => g.gameStatus === 3 && Date.parse(g.gameDateTimeUTC) <= Date.now());
     const days = [...new Set(done.map(day))].sort().slice(-3);
     const ids = done.filter(g => days.includes(day(g))).map(g => g.gameId);
-    if (ranking || !ids.length || ids.join() === ranked) return;
+    if ($("home").style.display === "none" || ranking || !ids.length || ids.join() === ranked || Date.now() < powerAt) return;
+    powerAt = Date.now() + 120000;
     ranking = true;
     const boxes = await Promise.all(ids.map(id => fetch(`/api/boxscore?gameId=${id}`).then(r => r.ok ? r.json() : null).catch(() => null)));
     const P = {};
@@ -90,9 +91,12 @@
 
   // Buod ng picks sa napiling araw (tapos na laro lang)
   const boxes = {};
+  const tried = {};
   async function summary() {
+    if ($("home").style.display === "none") return;
     const done = games().filter(g => day(g) === chosen && g.gameStatus === 3 && modelPicks[g.gameId]);
-    await Promise.all(done.filter(g => !boxes[g.gameId]).map(async g => {
+    await Promise.all(done.filter(g => !boxes[g.gameId] && !(Date.now() - tried[g.gameId] < 120000)).map(async g => {
+      tried[g.gameId] = Date.now();
       const r = await fetch(`/api/boxscore?gameId=${g.gameId}`).catch(() => null);
       if (r?.ok) boxes[g.gameId] = (await r.json()).game;
     }));

@@ -296,6 +296,24 @@
   .rf-box{border:1px solid #27272a!important;border-left:3px solid #f5c518!important;border-radius:14px;margin-bottom:8px;background:linear-gradient(135deg,#1c1917,#0a0a0a)}
   .bx-who{display:flex;justify-content:center;align-items:center;gap:8px;font-weight:800}.bx-who .rf-face{width:42px;height:42px}
   `;
+  css.textContent += `
+  #plCard .pl-logo{width:150px!important;height:150px!important;right:-10px;top:-12px;opacity:.28}
+  .pc{background:#0f0f12;border:1px solid #27272a;border-radius:18px;padding:14px;margin-bottom:12px}
+  .pc-head{display:flex;align-items:center;gap:10px}.pc-head div{flex:1}.pc-head b{display:block;font-size:16px;color:#fff}.pc-head small{color:#a1a1aa;font-weight:700}
+  .pc-face{position:relative;width:54px;height:54px;border-radius:50%;flex:none}.pc-face .rf-face{width:54px;height:54px;border-radius:50%;object-fit:cover;background:none}
+  .pc-face>img:last-child{position:absolute;width:24px;height:24px;right:-6px;bottom:-4px}
+  .pc-ring{width:52px;height:52px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(#10b981 calc(var(--p)*1%),#27272a 0)}
+  .pc-ring em{width:40px;height:40px;border-radius:50%;background:#0f0f12;display:grid;place-items:center;font-style:normal;font-weight:900;font-size:13px;color:#fff}
+  .pc-line{display:flex;justify-content:space-between;align-items:center;color:#f5c518;font-size:22px;font-weight:900;margin:12px 0 10px}.pc-line span{background:#27272a;color:#fff;font-size:13px;border-radius:8px;padding:5px 10px}
+  .pc-tiles{display:flex;gap:6px}.pc-tiles span{flex:1;background:#18181b;border-radius:10px;padding:7px;text-align:center}.pc-tiles small{display:block;font-size:10px;color:#a1a1aa;font-weight:800}.pc-tiles b{color:#fff;font-size:17px}
+  .pc-chart{position:relative;display:flex;align-items:flex-end;gap:4px;height:70px;margin-top:20px}
+  .pc-chart u{flex:1;position:relative;background:#ef4444;border-radius:3px 3px 0 0;text-decoration:none}.pc-chart u.ok{background:#10b981}
+  .pc-chart s{position:absolute;top:-14px;left:0;right:0;text-align:center;text-decoration:none;font-size:10px;color:#d4d4d8}
+  .pc-chart hr{position:absolute;left:0;right:0;margin:0;border:0;border-top:2px dashed #f5c518}
+  .pc-note{display:block;color:#71717a;font-size:11px;margin-top:4px}
+  .pc summary{color:#38bdf8;font-weight:900;margin-top:10px;padding:4px 0}.pc ul{padding-left:16px;font-size:13px;line-height:1.7;color:#d4d4d8}
+  .pc-dvp{display:inline-block;margin-top:8px;border:1px solid #7f1d1d;background:#2a0f0f;color:#f87171;border-radius:8px;padding:4px 9px;font-size:12px;font-weight:800}
+  `;
   document.head.appendChild(css);
 
   document.body.insertAdjacentHTML("beforeend", `
@@ -1076,6 +1094,9 @@
 
   const preTeams = g => [g.awayTeam.teamTricode, g.homeTeam.teamTricode];
 
+  const TEAM_COLORS = { ATL: "#c8102e", BOS: "#007a33", BKN: "#3f3f46", CHA: "#00788c", CHI: "#ce1141", CLE: "#860038", DAL: "#00538c", DEN: "#1d4280", DET: "#c8102e", GSW: "#1d428a", HOU: "#ce1141", IND: "#1d4280", LAC: "#1d428a", LAL: "#552583", MEM: "#5d76a9", MIA: "#98002e", MIL: "#00471b", MIN: "#236192", NOP: "#0c2340", NYK: "#006bb6", OKC: "#007ac1", ORL: "#0077c0", PHI: "#006bb6", PHX: "#1d1160", POR: "#e03a3e", SAC: "#5a2d81", SAS: "#4b5258", TOR: "#ce1141", UTA: "#3e2680", WAS: "#002b5c" };
+  const teamColor = t => TEAM_COLORS[t] || "#334155";
+
   function prePicksHtml(g) {
     const picks = (modelPicks[openGame] || []).filter(x => !x.void);
     if (!picks.length) return `<div class="rf-empty">No recommended picks for this game yet.</div>`;
@@ -1083,17 +1104,42 @@
     const titles = { PTS: "Player Points", AST: "Player Assists", REB: "Player Rebounds", TPM: "Threes" };
     const card = x => {
       const p = all.find(y => nameKey(y.name) === nameKey(x.name));
-      const side = x.side || "OVER";
+      const side = x.side || "OVER", stat = x.stat === "TPM" ? "3PM" : STAT_LABELS[x.stat] || x.stat;
       const passed = v => side === "OVER" ? v > x.line : v < x.line;
-      const last = statsOf(p, x.stat);
-      return `<div class="rf-box" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
-        <div class="bx-who">${p ? face(p.id) : ""}<span>${esc(x.name)} ${injTag(x.name)}</span></div>
-        <b>${side} ${x.line} ${esc(STAT_LABELS[x.stat] || x.stat)}${x.odds ? ` @ ${Number(x.odds).toFixed(2)}` : ""}</b>
-        ${last.length ? `<div class="rf-dots">${[...last].reverse().map(v => `<i class="${passed(v) ? "ok" : ""}">${v}</i>`).join("")} ${last.filter(passed).length}/${last.length}</div>` : ""}
+      const parts = { PRA: ["PTS", "REB", "AST"], PR: ["PTS", "REB"], PA: ["PTS", "AST"], RA: ["REB", "AST"], SB: ["STL", "BLK"] }[x.stat] || [x.stat];
+      const newest = p?.av?.newest || [];
+      const vals = newest.map(i => parts.reduce((m, k) => m + (p.logs[k]?.[i] || 0), 0));
+      const l10 = vals.slice(0, 10);
+      const rate = a => a.length ? Math.round(a.filter(passed).length / a.length * 100) : null;
+      const avg = a => a.length ? a.reduce((m, v) => m + v, 0) / a.length : null;
+      const chance = x.prob != null ? Math.round(x.prob) : rate(l10);
+      const need = x.odds ? Math.round(100 / x.odds) : null;
+      const edge = x.prob != null && need != null ? Math.round(x.prob - 100 / x.odds) : null;
+      const proj = x.proj != null ? Number(x.proj).toFixed(1) : avg(l10)?.toFixed(1);
+      const mins = avg(newest.slice(0, 5).map(i => p.logs.MIN?.[i] || 0));
+      const out = p ? (preCache[p.tri]?.players || []).filter(y => y !== p && /out/i.test(injuryOf(y.name)?.status || "")).map(y => y.name) : [];
+      const why = [
+        l10.length && `${side === "OVER" ? "Over" : "Under"} in ${rate(l10)}% of last ${l10.length}, ${rate(vals)}% this season`,
+        mins != null && `Averaging ${mins.toFixed(1)} minutes in last 5`,
+        proj != null && `${x.proj != null ? "Projection" : "Recent average"} ${proj} vs line ${x.line}`,
+        edge != null && (edge >= 5 ? `Good edge (+${edge}%)` : edge >= 0 ? `Thin edge (+${edge}%)` : `No value at this price (${edge}%)`),
+        out.length && `Out: ${out.slice(0, 3).join(", ")}`
+      ].filter(Boolean);
+      const top = Math.max(x.line * 1.2, ...l10, 1);
+      const tile = (k, v) => v == null ? "" : `<span><small>${k}</small><b>${v}</b></span>`;
+      return `<div class="pc" data-pn="${esc(x.name)}" data-ps="${esc(x.stat)}">
+        <div class="pc-head">${p ? `<span class="pc-face" style="background:${teamColor(p.tri)}">${face(p.id)}<img alt="" src="${teamLogo(p.tri)}"></span>` : ""}
+          <div><b>${esc(x.name)}</b><small>${esc(p?.tri || "")} ${injTag(x.name)}</small></div>
+          ${chance != null ? `<i class="pc-ring" style="--p:${chance}"><em>${chance}%</em></i>` : ""}</div>
+        <div class="pc-line">${side} ${x.line} ${esc(stat)}${x.odds ? `<span>@ ${Number(x.odds).toFixed(2)}</span>` : ""}</div>
+        <div class="pc-tiles">${tile(x.proj != null ? "PROJECTION" : "L10 AVG", proj)}${tile("NEEDS", need == null ? null : need + "%")}${tile("EDGE", edge == null ? null : (edge >= 0 ? "+" : "") + edge + "%")}${need == null ? tile("L5 HIT", rate(vals.slice(0, 5)) == null ? null : rate(vals.slice(0, 5)) + "%") : ""}</div>
+        ${l10.length ? `<div class="pc-chart">${[...l10].reverse().map(v => `<u class="${passed(v) ? "ok" : ""}" style="height:${Math.max(4, v / top * 100)}%"><s>${v}</s></u>`).join("")}<hr style="bottom:${x.line / top * 100}%"></div><small class="pc-note">Last ${l10.length} games • yellow = line ${x.line}${x.prob == null ? " • % = last 10 hit rate" : ""}</small>` : `<small class="pc-note">No game log yet.</small>`}
+        ${why.length ? `<details onclick="event.stopPropagation()"><summary>Why?</summary><ul>${why.map(w => `<li>${esc(w)}</li>`).join("")}</ul></details>` : ""}
+        ${x.dvp?.rank ? `<div class="pc-dvp">🔴 #${Number(x.dvp.rank)} DEF vs ${esc(p?.pos || "position")}</div>` : ""}
       </div>`;
     };
     return `<div class="rf-picks-title">${myLocks[openGame] ? "🔒 LOCKED PICKS" : "🎯 RECOMMENDED PICKS"}</div>` +
-      [...new Set(picks.map(x => x.stat))].map(s => `<div class="rf-group"><h3>${esc(titles[s] || STAT_LABELS[s] || s)}</h3><div class="rf-boxes">${picks.filter(x => x.stat === s).map(card).join("")}</div></div>`).join("");
+      [...new Set(picks.map(x => x.stat))].map(s => `<div class="rf-group"><h3>${esc(titles[s] || STAT_LABELS[s] || s)}</h3><div>${picks.filter(x => x.stat === s).map(card).join("")}</div></div>`).join("");
   }
 
   function statsTable(rows) {
@@ -1528,7 +1574,7 @@
     const avg10 = mean(last.map(x => x.v));
 
     box.innerHTML =
-      `<div class="pl-hero"><img class="pl-logo" alt="" src="${teamLogo(pl.tri)}"><img alt="" src="https://${espnCdn}/i/headshots/nba/players/full/${Number(pl.found.id)}.png" onerror="this.style.visibility='hidden'">
+      `<div class="pl-hero" style="background:linear-gradient(135deg,${teamColor(pl.tri)},#0f172a 85%)"><img class="pl-logo" alt="" src="${teamLogo(pl.tri)}"><img alt="" src="https://${espnCdn}/i/headshots/nba/players/full/${Number(pl.found.id)}.png" onerror="this.style.visibility='hidden'">
         <div><b>${esc(pl.name)}</b>${esc(pl.tri)} • ${esc(pl.found.pos)} • vs ${esc(opp)} • ${when}<br>GP ${games.length} • SZN AVG ${mean(vals).toFixed(1)} • LIVE ${liveVal}<br>${inj ? injTag(pl.name) : `<span class="rf-tag pick">ACTIVE</span>`}</div>${close}</div>
       <div class="pl-row">${stats.map(k => `<button data-stat="${esc(k)}" class="${k === stat ? "on" : ""}">${esc(PL_STATS[k] || k)}</button>`).join("")}</div>
       <div class="pl-row pl-line"><span>${label} Line</span><span><button data-step="-1">-</button><em>${line}</em><button data-step="1">+</button></span></div>

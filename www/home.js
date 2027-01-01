@@ -103,7 +103,7 @@
     let hit = 0, total = 0;
     done.forEach(g => {
       const players = [boxes[g.gameId]?.awayTeam, boxes[g.gameId]?.homeTeam].flatMap(t => t?.players || []);
-      modelPicks[g.gameId].filter(x => !x.void).forEach(x => {
+      modelPicks[g.gameId].filter(x => !x.void && !x.lean).forEach(x => {
         const p = players.find(y => nameKey(y.name) === nameKey(x.name));
         if (!p || p.played !== "1") return;
         const t = p.statistics, P = t.points, R = t.reboundsTotal, A = t.assists;

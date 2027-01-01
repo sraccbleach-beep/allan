@@ -1107,7 +1107,7 @@
       const side = x.side || "OVER", stat = x.stat === "TPM" ? "3PM" : STAT_LABELS[x.stat] || x.stat;
       const passed = v => side === "OVER" ? v > x.line : v < x.line;
       const parts = { PRA: ["PTS", "REB", "AST"], PR: ["PTS", "REB"], PA: ["PTS", "AST"], RA: ["REB", "AST"], SB: ["STL", "BLK"] }[x.stat] || [x.stat];
-      const newest = p?.av?.newest || [];
+      const newest = averages(p?.logs)?.newest || [];
       const vals = newest.map(i => parts.reduce((m, k) => m + (p.logs[k]?.[i] || 0), 0));
       const l10 = vals.slice(0, 10);
       const rate = a => a.length ? Math.round(a.filter(passed).length / a.length * 100) : null;

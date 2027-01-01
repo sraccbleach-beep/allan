@@ -31,6 +31,12 @@
   #homeRank em{display:block;font-style:normal;font-weight:900;font-size:13px}
   #feedBetBar{text-align:right!important;padding:4px 12px!important}
   #feedAddBet{width:auto!important;min-height:0!important;padding:6px 14px!important;font-size:12px!important;border-radius:8px!important}
+  #homeRank i{display:block;font-style:normal;color:#10b981;font-weight:800}#homeRank em{color:#f5c518}
+  #homeRank div{row-gap:16px}#homeRank i.ours{color:#f5c518}
+  #topWhy{position:fixed;inset:0;z-index:10450;background:rgba(0,0,0,.75);display:flex;align-items:flex-end}
+  #topWhy section{width:100%;max-height:80vh;overflow-y:auto;background:#111113;border-radius:18px 18px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+  #topWhy h3{color:#f5c518;margin:4px 0 10px}#topWhy ul{padding-left:18px;line-height:1.8;font-size:14px}
+  #topWhy button{background:#27272a;color:#fff;border:0;border-radius:10px;padding:11px 18px;font-weight:800;margin-top:12px}
   </style>`);
   document.body.insertAdjacentHTML("beforeend", `<div id="home"><div id="homeDays"></div><h2>Games</h2><p id="homeSum" style="color:#f5c518;font-weight:800;margin-bottom:8px"></p><div id="homeList"></div><div id="homeRank"></div></div>`);
   const day = g => new Date(g.gameDateTimeUTC).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
@@ -65,28 +71,84 @@
     $("homeCal").onchange = e => { if (e.target.value) { chosen = e.target.value; draw(); } };
   }
 
-  // Power ranking: average Game Score sa huling 3 araw na may tapos na laro
-  let ranked = "", ranking = false, powerAt = 0;
-  async function power() {
-    const done = games().filter(g => g.gameStatus === 3 && Date.parse(g.gameDateTimeUTC) <= Date.now());
-    const days = [...new Set(done.map(day))].sort().slice(-3);
-    const ids = done.filter(g => days.includes(day(g))).map(g => g.gameId);
-    if ($("home").style.display === "none" || ranking || !ids.length || ids.join() === ranked || Date.now() < powerAt) return;
-    powerAt = Date.now() + 120000;
-    ranking = true;
-    const boxes = await Promise.all(ids.map(id => fetch(`/api/boxscore?gameId=${id}`).then(r => r.ok ? r.json() : null).catch(() => null)));
-    const P = {};
-    boxes.forEach(b => [b?.game?.awayTeam, b?.game?.homeTeam].forEach(t => (t?.players || []).forEach(p => {
-      if (p.played !== "1") return;
-      const s = p.statistics;
-      const gs = s.points + .4 * s.fieldGoalsMade - .7 * s.fieldGoalsAttempted - .4 * (s.freeThrowsAttempted - s.freeThrowsMade) + .7 * s.reboundsOffensive + .3 * s.reboundsDefensive + s.steals + .7 * s.assists + .7 * s.blocks - .4 * s.foulsPersonal - s.turnovers;
-      const q = P[p.personId] || (P[p.personId] = { id: p.personId, name: p.nameI, tri: t.teamTricode, sum: 0, n: 0 });
-      q.sum += gs; q.n++;
-    })));
-    const top = Object.values(P).sort((a, b) => b.sum / b.n - a.sum / a.n).slice(0, 10);
-    if (top.length) $("homeRank").innerHTML = `<h2>Power ranking</h2><p>Average Game Score, last ${days.length} game days</p><div>${top.map((p, i) => `<span><b>${i + 1}</b><img class="f" alt="" src="https://cdn.nba.com/headshots/nba/latest/260x190/${p.id}.png"><img class="t" alt="" src="${logo(p.tri)}"><em>${(p.sum / p.n).toFixed(1)}</em>${p.name}</span>`).join("")}</div>`;
-    if (boxes.every(Boolean)) ranked = ids.join();
-    ranking = false;
+  // Top 10 recommended picks ng napiling araw; pindot = paliwanag
+  const logCache = {};
+  let topList = [], topKey = "", topBusy = false;
+  const statName = s => s === "TPM" ? "3PM" : s;
+  function history(x, logs) {
+    const parts = { PRA: ["PTS", "REB", "AST"], PR: ["PTS", "REB"], PA: ["PTS", "AST"], RA: ["REB", "AST"], SB: ["STL", "BLK"] }[x.stat] || [x.stat];
+    const cut = x.game.gameDateTimeUTC.slice(0, 10);
+    return (logs?.labels || []).map((l, i) => [String(l), i]).filter(r => r[0].slice(0, 10) < cut).sort((a, b) => b[0].localeCompare(a[0]))
+      .map(r => parts.reduce((m, k) => m + (logs[k]?.[r[1]] || 0), 0));
+  }
+  const hits = (x, a) => a.filter(v => x.side === "UNDER" ? v < x.line : v > x.line).length;
+
+  // Record ng recommended picks (hindi kasama ang lean), naiipon sa phone
+  let record = {};
+  try { record = JSON.parse(localStorage.getItem("nbaPickResults")) || {}; } catch (e) {}
+  const recTried = {};
+  async function syncRecord() {
+    const pend = [];
+    games().filter(g => g.gameStatus === 3).forEach(g => (modelPicks[g.gameId] || []).filter(x => !x.void && !x.lean).forEach(x => {
+      const k = [g.gameId, x.personId, x.stat, x.line, x.side || "OVER"].join("|");
+      if (!(k in record)) pend.push({ x, k, id: g.gameId });
+    }));
+    const ids = [...new Set(pend.map(p => p.id))].filter(id => !(Date.now() - recTried[id] < 120000)).slice(0, 6);
+    await Promise.all(ids.map(async id => {
+      recTried[id] = Date.now();
+      const r = await fetch(`/api/boxscore?gameId=${id}`).catch(() => null);
+      if (!r?.ok) return;
+      const b = (await r.json()).game, players = [...b.awayTeam.players, ...b.homeTeam.players];
+      pend.filter(p => p.id === id).forEach(({ x, k }) => {
+        const p = players.find(y => nameKey(y.name) === nameKey(x.name));
+        let res = null; // DNP o push: hindi binibilang
+        if (p && p.played === "1") {
+          const t = p.statistics, P = t.points, R = t.reboundsTotal, A = t.assists;
+          const cur = { PTS: P, REB: R, AST: A, TPM: t.threePointersMade, STL: t.steals, BLK: t.blocks, PRA: P + R + A, PR: P + R, PA: P + A, RA: R + A, SB: t.steals + t.blocks }[x.stat];
+          if (cur !== undefined && cur !== Number(x.line)) res = x.side === "UNDER" ? cur < x.line : cur > x.line;
+        }
+        record[k] = res;
+      });
+    }));
+    try { localStorage.setItem("nbaPickResults", JSON.stringify(record)); } catch (e) {}
+  }
+  function ours(id) {
+    const r = Object.entries(record).filter(([k, v]) => v !== null && k.split("|")[1] === String(id)).map(e => e[1]);
+    return r.length ? `${r.filter(Boolean).length}/${r.length}` : "";
+  }
+
+  async function top10() {
+    if ($("home").style.display === "none" || topBusy) return;
+    await syncRecord();
+    if (topBusy) return;
+    const list = games().filter(g => day(g) === chosen).flatMap(g => (modelPicks[g.gameId] || []).filter(x => !x.void).map(x => ({ ...x, game: g })));
+    const key = chosen + Object.keys(record).length + list.map(x => x.personId + x.stat + x.line).join();
+    if (key === topKey) return;
+    topBusy = true;
+    // Kung may chance na galing sa website, top 10 lang ang kukunan ng game log
+    const pool = list.every(x => x.prob != null) ? [...list].sort((a, b) => b.prob - a.prob).slice(0, 10) : list;
+    if (pool.length) $("homeRank").innerHTML = `<h2>Top 10 picks</h2><p>Loading...</p>`;
+    for (let n = 0; n < pool.length; n += 6) await Promise.all(pool.slice(n, n + 6).map(async x => {
+      logCache[x.personId] = logCache[x.personId] || await fetchEspnSeasonLog(x.name, x.personId).catch(() => null);
+      x.vals = history(x, logCache[x.personId]);
+      const l10 = x.vals.slice(0, 10);
+      x.score = x.prob ?? (l10.length >= 5 ? hits(x, l10) / l10.length * 100 : 0);
+    }));
+    topList = pool.sort((a, b) => b.score - a.score).slice(0, 10);
+    $("homeRank").innerHTML = topList.length ? `<h2>Top 10 picks</h2><p>Green = last 10 games • 🎯 = our recommended picks that hit. Tap for details.</p><div>${topList.map((x, i) => `<span data-top="${i}"><b>${i + 1}</b><img class="f" alt="" src="https://a.espncdn.com/i/headshots/nba/players/full/${Number(x.personId)}.png"><img class="t" alt="" src="${logo(x.team)}"><em>${x.side === "UNDER" ? "U" : "O"} ${x.line} ${statName(x.stat)}</em>${x.name}<i>${x.vals.length ? `${hits(x, x.vals.slice(0, 10))}/${x.vals.slice(0, 10).length} hit` : ""}</i>${ours(x.personId) ? `<i class="ours">🎯 ${ours(x.personId)}</i>` : ""}</span>`).join("")}</div>` : "";
+    topKey = key;
+    topBusy = false;
+  }
+
+  function why(n) {
+    const x = topList[n];
+    const line = (k, c) => { const a = x.vals.slice(0, c); return a.length ? `<li>${k}: hit ${hits(x, a)} of ${a.length}</li>` : ""; };
+    const avg = x.vals.slice(0, 10).reduce((m, v) => m + v, 0) / Math.min(10, x.vals.length || 1);
+    let box = $("topWhy");
+    if (!box) { $("home").insertAdjacentHTML("beforeend", `<div id="topWhy"></div>`); box = $("topWhy"); }
+    box.innerHTML = `<section><small>#${n + 1}${x.lean ? " • LEAN (not in record)" : ""}</small><h2>${x.name}</h2><h3>${x.side || "OVER"} ${x.line} ${statName(x.stat)}${x.odds ? ` @ ${Number(x.odds).toFixed(2)}` : ""}</h3>
+      <ul><li><b>Our recommended picks on him: ${ours(x.personId) ? ours(x.personId) + " hit" : "no finished results yet"}</b></li>${x.prob != null ? `<li>Chance: ${Math.round(x.prob)}%</li>` : ""}${line("Last 5", 5)}${line("Last 10", 10)}${line("Season", 999)}${x.vals.length ? `<li>Last 10 average: ${avg.toFixed(1)}</li><li>Recent: ${x.vals.slice(0, 10).join(", ")}</li>` : ""}${x.proj != null ? `<li>Projection: ${Number(x.proj).toFixed(1)}</li>` : ""}${(x.notes || []).map(t => `<li>${t}</li>`).join("")}</ul>
+      <button data-gid="${x.game.gameId}">Open game</button> <button data-shut="1">Close</button></section>`;
   }
 
   // Buod ng picks sa napiling araw (tapos na laro lang)
@@ -119,7 +181,10 @@
   window.showHome = () => { $("home").style.display = ""; draw(); };
   $("home").onclick = e => {
     const d = e.target.closest("[data-day]"), g = e.target.closest("[data-gid]");
-    if (d) { chosen = d.dataset.day; draw(); }
+    const t = e.target.closest("[data-top]");
+    if (t) why(Number(t.dataset.top));
+    if (e.target.dataset.shut || e.target.id === "topWhy" || g) $("topWhy")?.remove();
+    if (d) { chosen = d.dataset.day; draw(); top10(); }
     if (g) { selectedGameId = window.pinnedGame = g.dataset.gid;
       if (!(window.allSlateCache || []).some(x => x.gameId === selectedGameId)) window.allSlateCache = [...(window.allSlateCache || []), games().find(x => x.gameId === selectedGameId)]; $("feedBtn").onclick(); $("home").style.display = "none"; }
   };
@@ -131,5 +196,5 @@
     if (side) $("feedTabs").querySelector(`[data-tab="${side.classList.contains("home") ? "HOME" : "AWAY"}"]`).click();
   });
   draw();
-  setInterval(() => { draw(); power(); summary(); }, 2000);
+  setInterval(() => { draw(); top10(); summary(); }, 2000);
 })();
